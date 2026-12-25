@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Вариант C — ряды по играм, как на консоли</title>
+<style>
+  :root{--bg:#0a0a0c;--text:#f2f2f4;--muted:#8e8e93}
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--text);
+    font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  header{display:flex;align-items:center;gap:16px;padding:26px 28px 8px}
+  header svg{width:30px;height:30px;flex:none}
+  h1{font-size:26px;font-weight:600;margin:0;letter-spacing:-.015em}
+  .count{margin-left:auto;color:var(--muted);font-size:13px}
+  section{padding:26px 0 4px}
+  .head{display:flex;align-items:baseline;gap:10px;padding:0 28px 12px}
+  .head b{font:600 17px ui-monospace,SFMono-Regular,Menlo,monospace}
+  .head span{color:var(--muted);font-size:13px}
+  .row{display:flex;gap:10px;overflow-x:auto;padding:0 28px 6px;scrollbar-width:none}
+  .row::-webkit-scrollbar{display:none}
+  .tile{position:relative;flex:0 0 auto;width:340px;aspect-ratio:16/9;background:#17171a;overflow:hidden}
+  .tile img{width:100%;height:100%;object-fit:cover;display:block}
+  .vtag{position:absolute;left:8px;bottom:8px;color:#fff;filter:drop-shadow(0 1px 3px rgba(0,0,0,.8))}
+  .vtag svg{display:block}
+  footer{padding:28px;color:var(--muted);font-size:12px}
+</style>
+</head>
+<body>
+<header>
+  <svg viewBox="0 0 24 24" fill="#0070D1" aria-hidden="true"><path d="M8.984 2.596v17.547l3.915 1.261V6.688c0-.69.304-1.151.794-.991.636.18.76.814.76 1.505v5.875c2.441 1.193 4.362-.002 4.362-3.152 0-3.237-1.126-4.675-4.438-5.827-1.307-.448-3.728-1.186-5.39-1.502zm4.656 16.241l6.296-2.275c.715-.258.826-.625.246-.818-.586-.192-1.637-.139-2.357.123l-4.205 1.5V14.98l.24-.085s1.201-.42 2.913-.615c1.696-.18 3.785.03 5.437.661 1.848.601 2.04 1.472 1.576 2.072-.465.6-1.622 1.036-1.622 1.036l-8.544 3.107V18.86zM1.807 18.6c-1.9-.545-2.214-1.668-1.352-2.32.801-.586 2.16-1.052 2.16-1.052l5.615-2.013v2.313L4.205 17c-.705.271-.825.632-.239.826.586.195 1.637.15 2.343-.12L8.247 17v2.074c-.12.03-.256.044-.39.073-1.939.331-3.996.196-6.038-.479z"/></svg>
+  <h1>Записи с PS4</h1>
+  <span class="count" id="count"></span>
+</header>
+<main id="main"></main>
+<footer>Вариант C · горизонтальные ряды по играм, как Media Gallery на консоли · листается свайпом</footer>
+<script>
+const MEDIA = p => 'http://127.0.0.1:18880/media?p=' + encodeURIComponent(p);
+const TRI = '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M6 4l14 8-14 8z"/></svg>';
+fetch('http://127.0.0.1:18880/api/list').then(r=>r.json()).then(items=>{
+  document.getElementById('count').textContent = items.length + ' записей';
+  const byGame = new Map();
+  for(const e of items){ if(!byGame.has(e.g)) byGame.set(e.g, []); byGame.get(e.g).push(e); }
+  const main = document.getElementById('main');
+  for(const [game, list] of [...byGame.entries()].sort((a,b)=>b[1].length-a[1].length)){
+    list.sort((a,b)=>b.name.localeCompare(a.name));
+    const sec = document.createElement('section');
+    sec.innerHTML = '<div class="head"><b>'+game+'</b><span>'+list.length+' записей</span></div>';
+    const row = document.createElement('div'); row.className = 'row';
+    for(const e of list.slice(0, 14)){
+      const t = document.createElement('div'); t.className = 'tile';
+      t.innerHTML = '<img loading="lazy" src="'+MEDIA(e.thumb||e.path)+'" alt="">' +
+        (e.t==='v' ? '<span class="vtag">'+TRI+'</span>' : '');
+      row.appendChild(t);
+    }
+    sec.appendChild(row); main.appendChild(sec);
+  }
+});
+</script>
+</body>
+</html>

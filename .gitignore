@@ -1,0 +1,10 @@
+# downloaded SDK (make sdk)
+.sdk/
+# host-test fixtures and miscellany
+fixtures/
+__pycache__/
+*.pyc
+# built payloads: distributed as GitHub Release assets, not tracked in git
+payload/*.elf
+SHA256SUMS.txt
+.DS_Store
