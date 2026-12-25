@@ -1,170 +1,170 @@
 # PS4 Capture Gallery Web
 
-Лёгкая веб-галерея для скриншотов и видеоклипов прошитой PS4. Один собственный PIE ELF-пейлоад работает в фоне во время игры и отдаёт галерею прямо с консоли.
+A lightweight web gallery for screenshots and video clips from a jailbroken PS4. A single custom PIE ELF payload runs in the background while you play and serves the gallery directly from the console.
 
-Откройте её с телефона или компьютера в той же локальной сети:
+Open it from a phone or computer on the same local network:
 
 ```text
-http://<IP_вашей_PS4>:8880/
+http://<IP_OF_YOUR_PS4>:8880/
 ```
 
-![Главная страница галереи: таймлайн по дням и сетка записей](docs/screenshots/gallery-timeline.jpg)
+![Gallery home page: day-by-day timeline and grid of captures](docs/screenshots/gallery-timeline.jpg)
 
-## Содержание
+## Contents
 
-- [Возможности](#возможности)
-- [Скриншоты](#скриншоты)
-- [Требования](#требования)
-- [Установка](#установка)
-  - [Вариант 1. Автоматическая установка](#вариант-1-автоматическая-установка)
-  - [Вариант 2. Ручная установка](#вариант-2-ручная-установка)
-  - [Удаление](#удаление)
-- [Как это устроено](#как-это-устроено)
-- [Сборка из исходников](#сборка-из-исходников)
-- [Структура репозитория](#структура-репозитория)
-- [Проверка и отладка](#проверка-и-отладка)
-- [Известные ограничения](#известные-ограничения)
-- [Лицензия и товарные знаки](#лицензия-и-товарные-знаки)
+- [Features](#features)
+- [Screenshots](#screenshots)
+- [Requirements](#requirements)
+- [Installation](#installation)
+  - [Option 1. Automatic installation](#option-1-automatic-installation)
+  - [Option 2. Manual installation](#option-2-manual-installation)
+  - [Uninstall](#uninstall)
+- [How it works](#how-it-works)
+- [Building from source](#building-from-source)
+- [Repository structure](#repository-structure)
+- [Troubleshooting](#troubleshooting)
+- [Known limitations](#known-limitations)
+- [License and trademarks](#license-and-trademarks)
 
-## Возможности
+## Features
 
-- Все скриншоты и клипы из Capture Gallery доступны в браузере телефона или компьютера.
-- Удобный таймлайн по дням с плотной сеткой записей.
-- Названия игр отображаются рядом с каждой записью, включая игры, которые уже удалены с консоли.
-- Поиск по имени файла и дате, фильтры по типу записи и игре.
-- Полноэкранный просмотр фото и видео со стрелками переключения и скачиванием текущей записи.
-- Видео воспроизводятся и перематываются прямо в браузере.
-- Несколько записей можно выбрать кнопкой-галочкой или долгим нажатием и скачать по очереди с сохранением исходных файлов.
-- Русский интерфейс при русском языке браузера; английский — при других языковых настройках.
-- При запуске на экране консоли появляется уведомление с адресом галереи.
-- Запуск из меню GoldHEN обновляет уже работающую галерею.
+- All screenshots and clips from Capture Gallery are available in a phone or computer browser.
+- A convenient day-by-day timeline with a dense grid of captures.
+- Game titles are shown next to every capture, including games that have already been deleted from the console.
+- Search by file name and date, with filters by capture type and game.
+- Full-screen photo and video viewing with navigation arrows and a download button for the current capture.
+- Videos play and seek directly in the browser.
+- Multiple captures can be selected with the check button or a long press and downloaded one after another with their original files preserved.
+- The interface language follows your browser settings: Russian for Russian browsers, English for other language settings.
+- A notification with the gallery address appears on the console screen at startup.
+- Launching the payload again from the GoldHEN menu updates the already running gallery.
 
-## Скриншоты
+## Screenshots
 
-| Галерея по дням | Просмотр скриншота |
+| Day-by-day gallery | Screenshot viewer |
 |---|---|
-| ![Главная страница галереи](docs/screenshots/gallery-timeline.jpg) | ![Просмотр скриншота](docs/screenshots/photo-view.jpg) |
-| **Просмотр клипа** | **Выбор нескольких файлов** |
-| ![Просмотр видеоклипа](docs/screenshots/video-view.jpg) | ![Режим выбора нескольких записей](docs/screenshots/multi-select.jpg) |
+| ![Gallery home page](docs/screenshots/gallery-timeline.jpg) | ![Screenshot viewer](docs/screenshots/photo-view.jpg) |
+| **Clip viewer** | **Multiple file selection** |
+| ![Video clip viewer](docs/screenshots/video-view.jpg) | ![Multiple capture selection mode](docs/screenshots/multi-select.jpg) |
 
-Все скриншоты сделаны на реальной консоли и её записях.
+All screenshots were taken from a real console and its captures.
 
-## Требования
+## Requirements
 
-- прошитая PS4 с загруженным GoldHEN;
-- включённые в GoldHEN FTP-сервер (порт `2121`) и BinLoader (порт `9090`);
-- телефон или компьютер в той же локальной сети, что и консоль.
+- A jailbroken PS4 with GoldHEN loaded;
+- FTP server (port `2121`) and BinLoader (port `9090`) enabled in GoldHEN;
+- A phone or computer on the same local network as the console.
 
-## Установка
+## Installation
 
-Выберите один из двух вариантов. Результат у обоих одинаковый: пейлоад на консоли, автозагрузка через GoldHEN и работающая галерея на порту `8880`.
+Choose one of the two options. Both lead to the same result: the payload on the console, auto-loading through GoldHEN, and a working gallery on port `8880`.
 
-### Вариант 1. Автоматическая установка
+### Option 1. Automatic installation
 
-Установщик загружает пейлоад, настраивает автозагрузку и сразу запускает галерею. Понадобятся компьютер с Python 3 и репозиторий проекта. Актуальный `ps4-gallery.elf` публикуется ассетами GitHub Release: установщик сам скачает его оттуда и сверит SHA-256 с файлом `SHA256SUMS.txt` из того же релиза. Если пейлоад собран локально (`make ps4`), используется локальная копия; флаг `--latest` принудительно скачивает релиз заново, `--elf PATH` задаёт конкретный файл:
+The installer uploads the payload, sets up auto-loading, and starts the gallery right away. You need a computer with Python 3 and a clone of this repository. The current `ps4-gallery.elf` is published as GitHub Release assets: the installer downloads it from there and verifies its SHA-256 against `SHA256SUMS.txt` from the same release. A locally built payload (`make ps4`) takes priority when present; `--latest` forces a fresh release download, and `--elf PATH` selects a specific file:
 
 ```bash
-git clone <URL_РЕПОЗИТОРИЯ> ps4-gallery
-cd ps4-gallery
+git clone <REPOSITORY_URL> ps4-capture-gallery-web
+cd ps4-capture-gallery-web
 python3 tools/install.py 192.168.1.106
 ```
 
-Замените `192.168.1.106` на IP вашей консоли (Настройки → Сеть → Просмотр состояния подключения). Установщик:
+Replace `192.168.1.106` with your console's IP address (Settings → Network → View Connection Status). The installer:
 
-1. находит локальный пейлоад или скачивает актуальный из GitHub Release и загружает его по FTP в `/data/payloads/`;
-2. добавляет его в AutoRun в `/data/GoldHEN/payloads.ini`, сохраняя существующие записи;
-3. останавливает предыдущую галерею на порту `8880`, если она запущена;
-4. отправляет пейлоад через BinLoader на порт `9090`;
-5. проверяет, что порт `8880` открыт.
+1. Finds a local payload or downloads the current one from the GitHub Release, then uploads it over FTP to `/data/payloads/`;
+2. Adds it to AutoRun in `/data/GoldHEN/payloads.ini`, preserving existing entries;
+3. Stops the previous gallery on port `8880`, if it is running;
+4. Sends the payload through BinLoader on port `9090`;
+5. Checks that port `8880` is open.
 
-После установки откройте:
+After installation, open:
 
 ```text
 http://192.168.1.106:8880/
 ```
 
-С этого момента компьютер больше не нужен: галерея работает на самой PS4 и запускается автоматически при каждой загрузке GoldHEN.
+From this point on, a computer is no longer needed: the gallery runs on the PS4 itself and starts automatically every time GoldHEN loads.
 
-### Вариант 2. Ручная установка
+### Option 2. Manual installation
 
-Все шаги выполняются вручную через FTP и интерфейс GoldHEN. Понадобятся FTP-клиент и скачанный из последнего релиза файл `ps4-gallery.elf` (`<URL_РЕПОЗИТОРИЯ>/releases/latest/download/ps4-gallery.elf`). Добавление в AutoRun квадратиком доступно в GoldHEN 2.4b18.10 и новее:
+Every step is done by hand over FTP and the GoldHEN interface. You need an FTP client and the `ps4-gallery.elf` file downloaded from the latest release (`<REPOSITORY_URL>/releases/latest/download/ps4-gallery.elf`). Adding a payload to AutoRun with the Square button is available in GoldHEN 2.4b18.10 and later:
 
-1. Загрузите GoldHEN на консоли и узнайте её IP в локальной сети.
-2. Подключитесь к FTP-серверу консоли (порт `2121`) любым FTP-клиентом.
-3. Загрузите `ps4-gallery.elf` в `/data/payloads/`.
-4. На консоли откройте **GoldHEN → Utilities → PayLoader LaunchPad**.
-5. Выделите `ps4-gallery.elf` в списке и нажмите **Square (□)** — пейлоад добавится в AutoRun queue. ГолдХЕН сам запишет в `/data/GoldHEN/payloads.ini` строку `/user/data/payloads/ps4-gallery.elf = 1` в секции `[AutoRun]`. Повторное нажатие Square выбранный пейлоад из очереди убирает.
-6. Откройте **AutoRun queue** в том же PayLoader и убедитесь, что `ps4-gallery.elf` там есть и включён.
-7. Запустите галерею сейчас, нажав **Cross (×)** на `ps4-gallery.elf` в LaunchPad, или просто перезагрузите GoldHEN — после добавления в AutoRun пейлоад стартует сам при каждой загрузке. Дополнительно запустить можно с компьютера через BinLoader:
+1. Load GoldHEN on the console and find its IP address on your network.
+2. Connect to the console FTP server (port `2121`) with any FTP client.
+3. Upload `ps4-gallery.elf` to `/data/payloads/`.
+4. On the console, open **GoldHEN → Utilities → PayLoader LaunchPad**.
+5. Highlight `ps4-gallery.elf` in the list and press **Square (□)** — the payload is added to the AutoRun queue. GoldHEN writes the line `/user/data/payloads/ps4-gallery.elf = 1` into the `[AutoRun]` section of `/data/GoldHEN/payloads.ini` itself. Pressing Square again removes the selected payload from the queue.
+6. Open **AutoRun queue** in the same PayLoader and make sure `ps4-gallery.elf` is listed there and enabled.
+7. Start the gallery right now by pressing **Cross (×)** on `ps4-gallery.elf` in the LaunchPad, or simply reload GoldHEN — once it is in AutoRun, the payload starts on its own at every load. It can also be launched from a computer through BinLoader:
 
    ```bash
-   nc <IP_PS4> 9090 < ps4-gallery.elf
+   nc <PS4_IP> 9090 < ps4-gallery.elf
    ```
 
-8. Дождитесь уведомления консоли `Gallery started: http://<IP_PS4>:8880/` и откройте этот адрес в браузере телефона или компьютера.
+8. Wait for the console notification `Gallery started: http://<PS4_IP>:8880/` and open that address in a phone or computer browser.
 
-Страница галереи уже встроена в ELF, отдельный HTML-файл на консоли не требуется.
+The gallery page is already embedded in the ELF; a separate HTML file on the console is not required.
 
-### Удаление
+### Uninstall
 
 ```bash
 python3 tools/uninstall.py 192.168.1.106
 ```
 
-Скрипт уберёт галерею из AutoRun и удалит ELF с консоли. Другие AutoRun-записи не затрагиваются.
+The script removes the gallery from AutoRun and deletes the ELF from the console. Other AutoRun entries are left untouched.
 
-## Как это устроено
+## How it works
 
-Один PIE ELF-пейлоад работает в фоне во время игры и отдаёт галерею прямо с консоли. Страница галереи вшита в бинарь и отдаётся из памяти, записи фото и видео читаются из родных папок Capture Gallery с превью, сгенерированными самой консолью. Доступ ограничен whitelist-ом внутри `/user/av_contents/`, сервер поддерживает только `GET` и `HEAD` и не выполняет записей.
+A single PIE ELF payload runs in the background while you play and serves the gallery directly from the console. The gallery page is embedded in the binary and served from memory; photo and video captures are read from the native Capture Gallery folders together with thumbnails generated by the console itself. Access is limited to a whitelist inside `/user/av_contents/`; the server supports only `GET` and `HEAD` and performs no writes.
 
-Подробно — архитектура сервера, API, модель безопасности и инженерные заметки из разработки: [docs/architecture.md](docs/architecture.md).
+For details — server architecture, API, security model, and engineering notes from development: [docs/architecture.md](docs/architecture.md).
 
-## Сборка из исходников
+## Building from source
 
-Актуальный бинарь лежит ассетами в [GitHub Releases](<URL_РЕПОЗИТОРИЯ>/releases) вместе с `SHA256SUMS.txt`; установщик скачивает и проверяет его автоматически. В репозитории — только исходники. Для пересборки из исходников: `make sdk`, `make page`, затем `make ps4` (пакеты и команды различаются для macOS и Linux).
+The current binary is published as GitHub Release assets in [GitHub Releases](<REPOSITORY_URL>/releases) together with `SHA256SUMS.txt`; the installer downloads and verifies it automatically. This repository contains sources only. To rebuild from source: `make sdk`, `make page`, then `make ps4` (packages and commands differ between macOS and Linux).
 
-Полная инструкция по сборке для macOS и Linux, цели Makefile, публикация релиза и хост-тест без консоли: [docs/build.md](docs/build.md).
+The full build guide for macOS and Linux, Makefile targets, release publishing, and the host test: [docs/build.md](docs/build.md).
 
-## Структура репозитория
+## Repository structure
 
 ```text
 .
 ├── src/
-│   ├── main.c              # сервер пейлоада, API, whitelist, Range
-│   └── gallery_page.h      # сгенерированная страница (make page)
+│   ├── main.c              # payload server, API, whitelist, Range
+│   └── gallery_page.h      # generated page (make page)
 ├── webroot/
-│   └── index.html          # исходник страницы галереи
+│   └── index.html          # gallery page source
 ├── tools/
-│   ├── install.py          # установка по FTP + BinLoader
-│   ├── uninstall.py        # удаление с консоли
-│   └── demo_fixtures.py    # локальные демо-данные для тестов
-├── mockups/                # ранние визуальные варианты интерфейса
+│   ├── install.py          # installation over FTP + BinLoader
+│   ├── uninstall.py        # removal from the console
+│   └── demo_fixtures.py    # local demo data for tests
+├── mockups/                # early interface mockups
 ├── docs/
-│   ├── architecture.md     # архитектура, API, безопасность
-│   ├── build.md            # сборка из исходников
-│   └── screenshots/        # скриншоты для README
+│   ├── architecture.md     # architecture, API, security
+│   ├── build.md            # building from source
+│   └── screenshots/        # screenshots for the README
 ├── Makefile
 ├── LICENSE                 # GNU GPL v3
 └── README.md
 ```
 
-## Проверка и отладка
+## Troubleshooting
 
-- Если страница не открывается, сначала убедитесь, что GoldHEN загружен, а FTP `2121` и BinLoader `9090` включены.
-- Если порт `8880` занят старой сборкой без `/stop`, перезагрузите GoldHEN или консоль и запустите установщик заново.
-- Если после установки изменили страницу, не забудьте выполнить `make page` и пересобрать ELF: на консоли работает версия, встроенная в бинарь.
-- Для диагностики падений можно смотреть klog GoldHEN на порту `3232` во время тестовой загрузки.
+- If the page does not open, first make sure GoldHEN is loaded and FTP `2121` and BinLoader `9090` are enabled.
+- If port `8880` is held by an old build with no `/stop` endpoint, reload GoldHEN or the console and run the installer again.
+- If you changed the page after installing, remember to run `make page` and rebuild the ELF: the console serves the version embedded in the binary.
+- To diagnose crashes, watch the GoldHEN klog on port `3232` during a test load.
 
-## Известные ограничения
+## Known limitations
 
-- Интерфейс работает по обычному HTTP в локальной сети; HTTPS не поддерживается.
-- Аутентификации нет — доступ есть у любого устройства в локальной сети.
-- Названия игр берутся из `.dat`; если служебный файл не содержит названия, показывается код игры.
-- Пакетное скачивание идёт отдельными файлами, а не архивом. Браузер может запросить разрешение на несколько загрузок.
-- Оригинальные видео могут быть большими (десятки и сотни мегабайт), поэтому пакетная загрузка зависит от скорости локальной сети и браузера.
+- The interface runs over plain HTTP on the local network; HTTPS is not supported.
+- There is no authentication — any device on the local network can open the gallery.
+- Game titles come from `.dat` sidecars; when a sidecar carries no title, the game code is shown.
+- Batch downloads arrive as separate files, not as an archive. The browser may ask for permission to perform multiple downloads.
+- Original videos can be large (tens and hundreds of megabytes), so batch downloads depend on local network speed and on the browser.
 
-## Лицензия и товарные знаки
+## License and trademarks
 
-Проект распространяется под лицензией GNU General Public License версии 3 (GPL-3.0). Полный текст лицензии — в файле [LICENSE](LICENSE).
+This project is distributed under the GNU General Public License version 3 (GPL-3.0). The full license text is in the [LICENSE](LICENSE) file.
 
-PlayStation и PS4 являются товарными знаками Sony Interactive Entertainment. Этот проект не аффилирован с Sony и не поддерживается ею официально.
+PlayStation and PS4 are trademarks of Sony Interactive Entertainment. This project is not affiliated with Sony and is not officially supported by it.
