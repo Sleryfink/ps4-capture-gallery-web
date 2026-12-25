@@ -11,17 +11,14 @@ Access is restricted to a whitelist:
   /user/av_contents/{photo,video,thumbnails}/NPXS20001/
 GET/HEAD only, no writes, no traversal. No WebDAV, no OrbisShell.
 
-The payload ELF is distributed via GitHub Releases, not tracked in git.
-Resolution order:
-  1. --elf PATH                      explicit local file
-  2. payload/ps4-gallery.elf         local build (make ps4)
-  3. latest GitHub Release asset     downloaded and SHA-256 verified
-     (--latest forces a re-download even if a local build exists)
+This installer only installs a payload; it never builds one. By default
+it downloads the latest release from GitHub Releases (the ELF is not
+tracked in git) and verifies its SHA-256. With --local it installs the
+already-built payload/ps4-gallery.elf from this checkout instead — build
+that file first with tools/build.py (or make ps4).
 
 Usage:
-    python3 install.py [PS4_IP] [--elf PATH] [--latest]
-                       [--repo OWNER/REPO | --release-url URL]
-                       [--no-launch]
+    python3 install.py [PS4_IP] [--local] [--no-launch]
     PS4_IP=192.168.1.106 python3 install.py
 
 Requires on the PS4: jailbreak + GoldHEN loaded, FTP server enabled (2121),
@@ -37,10 +34,10 @@ import socket
 import subprocess
 import sys
 import time
-import urllib.error
 import urllib.request
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # project root (tools/ -> ..)
+DEFAULT_REPO = "Sleryfink/ps4-capture-gallery-web"
 PAYLOAD = "ps4-gallery.elf"
 AUTORUN_LINE = f"/user/data/payloads/{PAYLOAD} = 1"
 # Legacy three-payload / WebDAV AutoRun entries removed on install.
@@ -132,24 +129,17 @@ def github_slug():
     try:
         url = subprocess.check_output(
             ["git", "-C", HERE, "remote", "get-url", "origin"],
-            text=True, timeout=10).strip()
+            text=True, timeout=10, stderr=subprocess.DEVNULL).strip()
     except Exception:
         return None
     m = re.search(r"github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?$", url)
     return f"{m.group(1)}/{m.group(2)}" if m else None
 
 
-def release_base_url(args):
-    """Directory URL holding the release assets (ps4-gallery.elf, SHA256SUMS.txt)."""
-    if args.release_url:
-        return args.release_url.rstrip("/")
-    env = os.environ.get("PS4_GALLERY_RELEASE_URL")
-    if env:
-        return env.rstrip("/")
-    slug = args.repo or github_slug()
-    if slug:
-        return f"https://github.com/{slug}/releases/latest/download"
-    return None
+def release_url():
+    """Directory URL holding the latest release assets on GitHub."""
+    slug = github_slug() or DEFAULT_REPO
+    return f"https://github.com/{slug}/releases/latest/download"
 
 
 def download_release(base_url, dest):
@@ -159,60 +149,50 @@ def download_release(base_url, dest):
         data = fetch(elf_url)
     except Exception as e:
         sys.exit(f"ERROR: cannot download payload from {elf_url}: {e}\n"
-                 "Build it locally with `make ps4` or pass --elf PATH.")
+                 "Check the internet connection, or build locally with tools/build.py "
+                 "and re-run with --local.")
     # Verify against the SHA256SUMS.txt published with the release.
     try:
         sums = fetch(f"{base_url}/SHA256SUMS.txt").decode("utf-8", "replace")
-        expected = None
-        for line in sums.splitlines():
-            parts = line.split()
-            if len(parts) >= 2 and os.path.basename(parts[-1].lstrip("*")) == PAYLOAD:
-                expected = parts[0].lower()
-        if expected:
-            actual = hashlib.sha256(data).hexdigest()
-            if actual != expected:
-                sys.exit(f"ERROR: SHA-256 mismatch for {PAYLOAD}\n"
-                         f"  expected {expected}\n  got      {actual}\nRefusing to install.")
-            print(f"  sha256 verified ({actual[:12]}…)")
-        else:
-            print(f"  WARNING: no checksum for {PAYLOAD} in the release SHA256SUMS.txt")
-    except SystemExit:
-        raise
     except Exception as e:
-        print(f"  WARNING: could not fetch SHA256SUMS.txt ({e}); continuing unverified")
+        sys.exit(f"ERROR: cannot download SHA256SUMS.txt: {e}\n"
+                 "Refusing to install an unverified payload.")
+    expected = None
+    for line in sums.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and os.path.basename(parts[-1].lstrip("*")) == PAYLOAD:
+            expected = parts[0].lower()
+            break
+    if not expected:
+        sys.exit(f"ERROR: SHA256SUMS.txt has no entry for {PAYLOAD}. Refusing to install.")
+    actual = hashlib.sha256(data).hexdigest()
+    if actual != expected:
+        sys.exit(f"ERROR: SHA-256 mismatch for {PAYLOAD}\n"
+                 f"  expected {expected}\n  got      {actual}\nRefusing to install.")
+    print(f"  sha256 verified ({actual[:12]}…)")
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     with open(dest, "wb") as f:
         f.write(data)
     print(f"  saved {dest} ({len(data)} bytes)")
 
 
-def resolve_payload(args):
-    if args.elf:
-        path = os.path.abspath(args.elf)
-        if not os.path.isfile(path):
-            sys.exit(f"ERROR: --elf file not found: {args.elf}")
-        print(f"Payload: {path} (--elf)")
-        return path
-    local = os.path.join(HERE, "payload", PAYLOAD)
-    if os.path.isfile(local) and not args.latest:
-        print(f"Payload: {local} (local build; use --latest to re-download the release)")
-        return local
-    base = release_base_url(args)
-    if not base:
-        sys.exit("ERROR: no local payload and no release URL known.\n"
-                 "Pass --repo OWNER/REPO or --release-url URL, or build locally: make ps4")
+def get_payload(args):
+    dest = os.path.join(HERE, "payload", PAYLOAD)
+    if args.local:
+        if not os.path.isfile(dest):
+            sys.exit(f"ERROR: local payload not found: {dest}\n"
+                     "Build it first with `python3 tools/build.py`, then re-run with --local.")
+        print(f"Payload: {dest} (local build)")
+        return dest
     print("Payload: downloading the latest GitHub Release…")
-    download_release(base, local)
-    return local
+    download_release(release_url(), dest)
+    return dest
 
 
 class Args:
     def __init__(self):
         self.ip = os.environ.get("PS4_IP", "192.168.1.106")
-        self.elf = None
-        self.repo = None
-        self.release_url = None
-        self.latest = False
+        self.local = False
         self.no_launch = False
 
 
@@ -226,20 +206,8 @@ def parse_args(argv):
             sys.exit(0)
         elif a == "--no-launch":
             args.no_launch = True
-        elif a == "--latest":
-            args.latest = True
-        elif a.startswith("--elf="):
-            args.elf = a.split("=", 1)[1]
-        elif a == "--elf" and i + 1 < len(argv):
-            i += 1; args.elf = argv[i]
-        elif a.startswith("--repo="):
-            args.repo = a.split("=", 1)[1]
-        elif a == "--repo" and i + 1 < len(argv):
-            i += 1; args.repo = argv[i]
-        elif a.startswith("--release-url="):
-            args.release_url = a.split("=", 1)[1]
-        elif a == "--release-url" and i + 1 < len(argv):
-            i += 1; args.release_url = argv[i]
+        elif a == "--local":
+            args.local = True
         elif a.startswith("--"):
             sys.exit(f"ERROR: unknown option {a} (see --help)")
         else:
@@ -252,7 +220,7 @@ def main():
     args = parse_args(sys.argv[1:])
     ip = args.ip
     print(f"PS4 Capture Gallery Web (single gallery payload) installer → {ip}")
-    payload_path = resolve_payload(args)
+    payload_path = get_payload(args)
 
     print("[1/3] FTP upload…")
     ftp = ftp_connect(ip)

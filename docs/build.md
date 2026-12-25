@@ -4,6 +4,17 @@
 
 The current payload, `ps4-gallery.elf`, is published as GitHub Release assets together with `SHA256SUMS.txt` — the binary is not tracked in git, and this repository holds sources only. The guide below covers rebuilding from source and publishing a new release.
 
+## Build with the helper script
+
+From a downloaded or cloned checkout, the builder compiles the payload without contacting the console:
+
+```bash
+python3 tools/build.py
+python3 tools/install.py <PS4_IP> --local
+```
+
+`tools/build.py` downloads the SDK into `.sdk/` first when it is missing, then runs the same `make sdk` / `make ps4` targets documented below. Building and installing stay separate: plain `tools/install.py <PS4_IP>` installs the latest GitHub release, and `--local` installs the ELF produced by the builder.
+
 ## macOS
 
 ```bash
@@ -61,7 +72,7 @@ make ps4-test PORT_TEST=7780                  # verify on the test port before p
 gh release create vX.Y.Z payload/ps4-gallery.elf SHA256SUMS.txt --title "vX.Y.Z" --notes "..."
 ```
 
-After publishing, the installer downloads the fresh binary from the latest release (`releases/latest/download`) and verifies its SHA-256 against `SHA256SUMS.txt`.
+After publishing, `tools/install.py <PS4_IP>` downloads the fresh binary from the latest release (`releases/latest/download`) and verifies its SHA-256 against `SHA256SUMS.txt`. Use `--local` only when installing an ELF built from this checkout with `tools/build.py`.
 
 ## Host test without a console
 

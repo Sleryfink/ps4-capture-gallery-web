@@ -1,14 +1,22 @@
 # PS4 Capture Gallery Web
 
-A lightweight web gallery for screenshots and video clips from a jailbroken PS4. A single custom PIE ELF payload runs in the background while you play and serves the gallery directly from the console.
+<div align="center">
 
-Open it from a phone or computer on the same local network:
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/Sleryfink/ps4-capture-gallery-web?label=Latest%20release&color=success)](https://github.com/Sleryfink/ps4-capture-gallery-web/releases/latest)
+[![Platform](https://img.shields.io/badge/Platform-PS4%20%7C%20GoldHEN-1f2328)](https://github.com/GoldHEN/GoldHEN)
 
-```text
-http://<IP_OF_YOUR_PS4>:8880/
-```
+**A lightweight web gallery for screenshots and video clips from a jailbroken PS4.**
 
-![Gallery home page: day-by-day timeline and grid of captures](docs/screenshots/gallery-timeline.jpg)
+Designed and built by **[Sleryfink](https://github.com/Sleryfink)** — a single custom PIE ELF payload runs in the background while you play and serves the gallery directly from the console.
+
+</div>
+
+Open it from a phone or computer on the same local network: `http://<IP_OF_YOUR_PS4>:8880/`
+
+<div align="center">
+  <img src="docs/screenshots/gallery-timeline.jpg" alt="Gallery home page: day-by-day timeline and grid of captures" width="100%">
+</div>
 
 ## Contents
 
@@ -16,8 +24,8 @@ http://<IP_OF_YOUR_PS4>:8880/
 - [Screenshots](#screenshots)
 - [Requirements](#requirements)
 - [Installation](#installation)
-  - [Option 1. Automatic installation](#option-1-automatic-installation)
-  - [Option 2. Manual installation](#option-2-manual-installation)
+  - [Option 1. Automatic](#option-1-automatic)
+  - [Option 2. Manual](#option-2-manual)
   - [Uninstall](#uninstall)
 - [How it works](#how-it-works)
 - [Building from source](#building-from-source)
@@ -57,53 +65,50 @@ All screenshots were taken from a real console and its captures.
 
 ## Installation
 
-Choose one of the two options. Both lead to the same result: the payload on the console, auto-loading through GoldHEN, and a working gallery on port `8880`.
+Choose one option. Both install the same payload and enable auto-start on port `8880`.
 
-### Option 1. Automatic installation
+### Option 1. Automatic
 
-The installer uploads the payload, sets up auto-loading, and starts the gallery right away. You need a computer with Python 3 and a clone of this repository. The current `ps4-gallery.elf` is published as GitHub Release assets: the installer downloads it from there and verifies its SHA-256 against `SHA256SUMS.txt` from the same release. A locally built payload (`make ps4`) takes priority when present; `--latest` forces a fresh release download, and `--elf PATH` selects a specific file:
+**You need:** a computer with Python 3.
 
 ```bash
-git clone <REPOSITORY_URL> ps4-capture-gallery-web
+git clone https://github.com/Sleryfink/ps4-capture-gallery-web ps4-capture-gallery-web
 cd ps4-capture-gallery-web
 python3 tools/install.py 192.168.1.106
 ```
 
-Replace `192.168.1.106` with your console's IP address (Settings → Network → View Connection Status). The installer:
+Use your PS4's IP address instead of the example above. The installer downloads the latest release, verifies its SHA-256, uploads it to the console, adds it to AutoRun, and starts the gallery.
 
-1. Finds a local payload or downloads the current one from the GitHub Release, then uploads it over FTP to `/data/payloads/`;
-2. Adds it to AutoRun in `/data/GoldHEN/payloads.ini`, preserving existing entries;
-3. Stops the previous gallery on port `8880`, if it is running;
-4. Sends the payload through BinLoader on port `9090`;
-5. Checks that port `8880` is open.
+Then open `http://<YOUR_PS4_IP>:8880/` in a phone or computer browser.
 
-After installation, open:
+<details>
+<summary>Installer details</summary>
 
-```text
-http://192.168.1.106:8880/
-```
+- `--local` installs `payload/ps4-gallery.elf` built from this checkout (build it first with `python3 tools/build.py`).
+- `--no-launch` installs the payload without starting it immediately.
 
-From this point on, a computer is no longer needed: the gallery runs on the PS4 itself and starts automatically every time GoldHEN loads.
+</details>
 
-### Option 2. Manual installation
+### Option 2. Manual
 
-Every step is done by hand over FTP and the GoldHEN interface. You need an FTP client and the `ps4-gallery.elf` file downloaded from the latest release (`<REPOSITORY_URL>/releases/latest/download/ps4-gallery.elf`). Adding a payload to AutoRun with the Square button is available in GoldHEN 2.4b18.10 and later:
+**You need:** an FTP client and [`ps4-gallery.elf` from the latest release](https://github.com/Sleryfink/ps4-capture-gallery-web/releases/latest/download/ps4-gallery.elf).
 
-1. Load GoldHEN on the console and find its IP address on your network.
-2. Connect to the console FTP server (port `2121`) with any FTP client.
-3. Upload `ps4-gallery.elf` to `/data/payloads/`.
-4. On the console, open **GoldHEN → Utilities → PayLoader LaunchPad**.
-5. Highlight `ps4-gallery.elf` in the list and press **Square (□)** — the payload is added to the AutoRun queue. GoldHEN writes the line `/user/data/payloads/ps4-gallery.elf = 1` into the `[AutoRun]` section of `/data/GoldHEN/payloads.ini` itself. Pressing Square again removes the selected payload from the queue.
-6. Open **AutoRun queue** in the same PayLoader and make sure `ps4-gallery.elf` is listed there and enabled.
-7. Start the gallery right now by pressing **Cross (×)** on `ps4-gallery.elf` in the LaunchPad, or simply reload GoldHEN — once it is in AutoRun, the payload starts on its own at every load. It can also be launched from a computer through BinLoader:
+1. Upload `ps4-gallery.elf` to `/data/payloads/` over FTP (port `2121`).
+2. On the PS4, open **GoldHEN → Utilities → PayLoader LaunchPad**.
+3. Highlight `ps4-gallery.elf` and press **Square (□)** to add it to AutoRun.
+4. Press **Cross (×)** to start it now, or reload GoldHEN.
+5. Open `http://<YOUR_PS4_IP>:8880/` in a phone or computer browser.
 
-   ```bash
-   nc <PS4_IP> 9090 < ps4-gallery.elf
-   ```
+> The Square-button AutoRun flow requires GoldHEN 2.4b18.10 or later.
 
-8. Wait for the console notification `Gallery started: http://<PS4_IP>:8880/` and open that address in a phone or computer browser.
+<details>
+<summary>Manual installation details</summary>
 
-The gallery page is already embedded in the ELF; a separate HTML file on the console is not required.
+- Pressing Square again removes the payload from AutoRun.
+- GoldHEN adds `/user/data/payloads/ps4-gallery.elf = 1` to the `[AutoRun]` section of `/data/GoldHEN/payloads.ini`.
+- You can also launch it from a computer with `nc <PS4_IP> 9090 < ps4-gallery.elf`.
+
+</details>
 
 ### Uninstall
 
@@ -111,7 +116,7 @@ The gallery page is already embedded in the ELF; a separate HTML file on the con
 python3 tools/uninstall.py 192.168.1.106
 ```
 
-The script removes the gallery from AutoRun and deletes the ELF from the console. Other AutoRun entries are left untouched.
+This removes the AutoRun entry and the ELF. Other AutoRun entries stay untouched.
 
 ## How it works
 
@@ -121,7 +126,7 @@ For details — server architecture, API, security model, and engineering notes 
 
 ## Building from source
 
-The current binary is published as GitHub Release assets in [GitHub Releases](<REPOSITORY_URL>/releases) together with `SHA256SUMS.txt`; the installer downloads and verifies it automatically. This repository contains sources only. To rebuild from source: `make sdk`, `make page`, then `make ps4` (packages and commands differ between macOS and Linux).
+The current binary is published as GitHub Release assets in [GitHub Releases](https://github.com/Sleryfink/ps4-capture-gallery-web/releases) together with `SHA256SUMS.txt`; the installer downloads and verifies it automatically. This repository contains sources only. To build from this checkout, run `python3 tools/build.py` (it downloads the SDK when needed, then installs with `install.py --local`); the underlying `make sdk` / `make page` / `make ps4` targets are documented in the build guide below.
 
 The full build guide for macOS and Linux, Makefile targets, release publishing, and the host test: [docs/build.md](docs/build.md).
 
@@ -135,6 +140,7 @@ The full build guide for macOS and Linux, Makefile targets, release publishing, 
 ├── webroot/
 │   └── index.html          # gallery page source
 ├── tools/
+│   ├── build.py            # build the payload from this checkout
 │   ├── install.py          # installation over FTP + BinLoader
 │   ├── uninstall.py        # removal from the console
 │   └── demo_fixtures.py    # local demo data for tests
@@ -164,6 +170,8 @@ The full build guide for macOS and Linux, Makefile targets, release publishing, 
 - Original videos can be large (tens and hundreds of megabytes), so batch downloads depend on local network speed and on the browser.
 
 ## License and trademarks
+
+Created and maintained by **[Sleryfink](https://github.com/Sleryfink)**.
 
 This project is distributed under the GNU General Public License version 3 (GPL-3.0). The full license text is in the [LICENSE](LICENSE) file.
 
