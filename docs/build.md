@@ -66,7 +66,7 @@ Then send it through BinLoader and check that the console stays up and does not 
 
 ## PKG installer app
 
-A small OpenOrbis home-screen app (`pkg/launcher.c`, Title ID `SLER00001`) packages into a `.pkg` for stores like PKG-Zone/Homebrew Store. It manages the payload on-console: shows the installed version, checks the `elf` GitHub release, and offers Install/Update (download + SHA-256 verify + AutoRun + restart) or Delete. The current payload is only replaced after a successful checksum verification.
+A small OpenOrbis home-screen app (`pkg/launcher.c`, Title ID `SLER00001`) packages into a `.pkg`. It manages the payload on-console: shows the installed version, checks the `elf` GitHub release, and offers Install/Update (download + SHA-256 verify + AutoRun + restart) or Delete. The current payload is only replaced after a successful checksum verification.
 
 ```bash
 make pkg        # needs the OpenOrbis toolchain v0.5.4 in .toolchains/oo (gitignored)
