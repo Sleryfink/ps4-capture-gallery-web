@@ -44,7 +44,7 @@
 #include <orbis/UserService.h>
 
 #ifndef APP_VERSION
-#define APP_VERSION "2.4.4"
+#define APP_VERSION "2.4.5"
 #endif
 
 #define REPO_URL     "https://github.com/Sleryfink/ps4-capture-gallery-web"
@@ -976,7 +976,11 @@ static void read_system_params(void) {
 
 
 static void version_label(char *out, size_t cap, const char *ver, const char *fallback) {
-    if (ver && ver[0]) snprintf(out, cap, "v%s", ver);
+    /* Prefix "v" only for numeric versions ("1.0.0" -> "v1.0.0"); the
+     * payload release tag is the plain word "elf", which must print
+     * as-is instead of "velf". */
+    if (ver && ver[0] >= '0' && ver[0] <= '9') snprintf(out, cap, "v%s", ver);
+    else if (ver && ver[0]) snprintf(out, cap, "%s", ver);
     else snprintf(out, cap, "%s", fallback);
 }
 

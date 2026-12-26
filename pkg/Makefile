@@ -28,8 +28,8 @@ PKGTOOL := $(OO)/bin/$(CDIR)/PkgTool.Core
 TITLE_ID    := SLER00001
 CONTENT_ID  := IV0000-$(TITLE_ID)_00-SLERINSTALLER000
 TITLE       := PS4 Capture Gallery Web Installer
-VERSION     ?= 1.14
-APP_VERSION ?= 2.4.4
+VERSION     ?= 1.15
+APP_VERSION ?= 2.4.5
 
 LIBS    := -lc -lkernel -lSceNet -lSceSsl -lSceHttp -lSceSysmodule \
            -lSceCommonDialog -lSceMsgDialog -lSceUserService \
