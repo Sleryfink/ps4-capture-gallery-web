@@ -63,7 +63,7 @@ Everything after installing the PKG happens on the console itself — no compute
 
 1. On a computer, download [`SLER00001-ps4-gallery-web-installer.pkg`](https://github.com/Sleryfink/ps4-capture-gallery-web/releases/download/pkg/SLER00001-ps4-gallery-web-installer.pkg) from the `pkg` GitHub Release.
 2. Copy it to the PS4 (`/data/pkg/` over FTP, port `2121`, or USB) and install it with the Package Installer.
-3. Open **PS4 Capture Gallery Web Installer** from the home screen and press **Install**. The app checks the `elf` release on GitHub, downloads `ps4-gallery.elf`, verifies its SHA-256, installs it to `/data/payloads/`, adds it to GoldHEN AutoRun and starts the gallery. The console needs an internet connection for this step.
+3. Open **PS4 Capture Gallery Web Installer** from the home screen and press **Install**.
 4. Open `http://<YOUR_PS4_IP>:8880/` in a phone or computer browser (the app also shows the gallery address with your console's LAN IP).
 
 To update later, just open the app again — it detects a newer release and offers **Update**. To remove the gallery, choose **Delete** in the app and confirm: it stops the gallery, removes the AutoRun entry and deletes the ELF. The app itself stays installed, so you can reinstall any time.
