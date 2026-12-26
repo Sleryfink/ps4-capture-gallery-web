@@ -82,7 +82,7 @@ make ps4-test PORT_TEST=7780                  # verify on the test port before p
 gh release create vX.Y.Z payload/ps4-gallery.elf payload/SLER00001-ps4-gallery-web-installer.pkg SHA256SUMS.txt --title "vX.Y.Z" --notes "..."
 ```
 
-After publishing, `tools/install.py <PS4_IP>` downloads the fresh binary from the latest release (`releases/latest/download`) and verifies its SHA-256 against `SHA256SUMS.txt`. Use `--local` only when installing an ELF built from this checkout with `tools/build.py`.
+After publishing, `tools/install.py <PS4_IP>` downloads the fresh binary from the `elf` release (`releases/download/elf`) and verifies its SHA-256 against `SHA256SUMS.txt`. Use `--local` only when installing an ELF built from this checkout with `tools/build.py`. The installer app (`pkg/launcher.c`) targets the same `elf` tag explicitly; the `pkg` tag holds only the installer PKG itself.
 
 ## Host test without a console
 

@@ -139,7 +139,7 @@ def github_slug():
 def release_url():
     """Directory URL holding the latest release assets on GitHub."""
     slug = github_slug() or DEFAULT_REPO
-    return f"https://github.com/{slug}/releases/latest/download"
+    return f"https://github.com/{slug}/releases/download/elf"
 
 
 def download_release(base_url, dest):

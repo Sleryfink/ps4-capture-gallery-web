@@ -48,9 +48,12 @@
 #endif
 
 #define REPO_URL     "https://github.com/Sleryfink/ps4-capture-gallery-web"
-#define API_URL      "https://api.github.com/repos/Sleryfink/ps4-capture-gallery-web/releases/latest"
-#define LATEST_URL   REPO_URL "/releases/latest"
-#define DOWNLOAD_URL REPO_URL "/releases/latest/download"
+/* Payload releases live under the plain "elf" tag (the "pkg" tag holds
+ * only the installer PKG); always fetch that tag explicitly so a PKG
+ * release can never be mistaken for the payload release. */
+#define API_URL      "https://api.github.com/repos/Sleryfink/ps4-capture-gallery-web/releases/tags/elf"
+#define LATEST_URL   REPO_URL "/releases/tag/elf"
+#define DOWNLOAD_URL REPO_URL "/releases/download/elf"
 #define ELF_NAME     "ps4-gallery.elf"
 #define SUMS_NAME    "SHA256SUMS.txt"
 
