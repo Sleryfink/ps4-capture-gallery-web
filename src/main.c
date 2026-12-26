@@ -42,6 +42,13 @@
 #ifndef GALLERY_PORT
 #define GALLERY_PORT 8880
 #endif
+/* Version tag read by the PKG installer app to detect payload updates
+ * (see pkg/launcher.c). Keep in sync with the GitHub release tag. */
+#ifndef GALLERY_VERSION
+#define GALLERY_VERSION "1.0.0"
+#endif
+__attribute__((used)) static const char gallery_version_tag[] =
+    "PS4_GALLERY_VERSION=" GALLERY_VERSION;
 #ifndef PS4_FS_PREFIX
 #define PS4_FS_PREFIX ""
 #endif

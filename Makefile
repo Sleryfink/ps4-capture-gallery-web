@@ -15,10 +15,11 @@ PS4_PAYLOAD_SDK ?= $(CURDIR)/.sdk/ps4-payload-sdk
 LLVM_CONFIG     ?= $(shell command -v llvm-config || echo /opt/homebrew/opt/llvm@21/bin/llvm-config)
 PORT_TEST       ?= 7779
 PORT_MAIN       ?= 8880
+GALLERY_VERSION ?= 1.0.0
 
 SDK_ZIP_URL := https://github.com/ps4-payload-dev/sdk/releases/download/v0.9/ps4-payload-sdk.zip
 
-.PHONY: all ps4 ps4-test page host sdk release clean
+.PHONY: all ps4 ps4-test page host sdk release pkg clean
 
 all: ps4
 
@@ -41,7 +42,7 @@ payload/ps4-gallery.elf: src/main.c src/gallery_page.h
 	mkdir -p payload
 	PS4_PAYLOAD_SDK=$(PS4_PAYLOAD_SDK) LLVM_CONFIG=$(LLVM_CONFIG) \
 	$(PS4_PAYLOAD_SDK)/bin/orbis-clang -Wall -Wextra -O2 -DGALLERY_PORT=$(PORT_MAIN) \
-		src/main.c -o $@
+		-DGALLERY_VERSION='"$(GALLERY_VERSION)"' src/main.c -o $@
 
 ps4-test: payload/ps4-gallery-test.elf
 
@@ -49,7 +50,7 @@ payload/ps4-gallery-test.elf: src/main.c src/gallery_page.h
 	mkdir -p payload
 	PS4_PAYLOAD_SDK=$(PS4_PAYLOAD_SDK) LLVM_CONFIG=$(LLVM_CONFIG) \
 	$(PS4_PAYLOAD_SDK)/bin/orbis-clang -Wall -Wextra -O2 -DGALLERY_PORT=$(PORT_TEST) \
-		src/main.c -o $@
+		-DGALLERY_VERSION='"$(GALLERY_VERSION)"' src/main.c -o $@
 
 host: /tmp/gallery_host
 
@@ -74,6 +75,9 @@ fixtures:
 release: ps4
 	python3 -c "import hashlib,pathlib; d=pathlib.Path('payload/ps4-gallery.elf').read_bytes(); pathlib.Path('SHA256SUMS.txt').write_text(hashlib.sha256(d).hexdigest()+'  ps4-gallery.elf\n')"
 	@echo "Release assets ready: payload/ps4-gallery.elf + SHA256SUMS.txt (upload both to the GitHub Release)"
+
+pkg:
+	$(MAKE) -C pkg
 
 clean:
 	rm -f payload/ps4-gallery.elf payload/ps4-gallery-test.elf /tmp/gallery_host

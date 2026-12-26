@@ -8,3 +8,12 @@ __pycache__/
 payload/*.elf
 SHA256SUMS.txt
 .DS_Store
+
+# PKG installer app build (make pkg)
+.toolchains/
+pkg/build/
+payload/*.pkg
+
+# local-only custom icon (repo keeps a simple placeholder in pkg/sce_sys/icon0.png)
+mockups/ps4-gallery-icon.html
+mockups/my-icon0.png

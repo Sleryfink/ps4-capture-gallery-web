@@ -16,9 +16,8 @@ http://<IP_OF_YOUR_PS4>:8880/
 - [Screenshots](#screenshots)
 - [Requirements](#requirements)
 - [Installation](#installation)
-  - [Option 1. Automatic](#option-1-automatic)
-  - [Option 2. Manual](#option-2-manual)
-  - [Uninstall](#uninstall)
+  - [Recommended: install the PKG app](#recommended-install-the-pkg-app)
+  - [Alternative: install from a computer or manually](#alternative-install-from-a-computer-or-manually)
 - [How it works](#how-it-works)
 - [Building from source](#building-from-source)
 - [Repository structure](#repository-structure)
@@ -52,16 +51,27 @@ All screenshots were taken from a real console and its captures.
 ## Requirements
 
 - A jailbroken PS4 with GoldHEN loaded;
-- FTP server (port `2121`) and BinLoader (port `9090`) enabled in GoldHEN;
+- an internet connection on the console (used by the PKG installer app to download the payload);
+- FTP server (port `2121`) — only if you copy the PKG to the console over FTP instead of USB;
 - A phone or computer on the same local network as the console.
 
 ## Installation
 
-Choose one option. Both install the same payload and enable auto-start on port `8880`.
+### Recommended: install the PKG app
 
-### Option 1. Automatic
+Everything after installing the PKG happens on the console itself — no computer or PS4 IP address needed.
 
-**You need:** a computer with Python 3.
+1. On a computer, download [`SLER00001-ps4-gallery-web-installer.pkg`](https://github.com/Sleryfink/ps4-capture-gallery-web/releases/latest/download/SLER00001-ps4-gallery-web-installer.pkg) from the latest GitHub Release.
+2. Copy it to the PS4 (`/data/pkg/` over FTP, port `2121`, or USB) and install it with the Package Installer.
+3. Open **PS4 Capture Gallery Web Installer** from the home screen and press **Install**. The app checks the latest release on GitHub, downloads `ps4-gallery.elf`, verifies its SHA-256, installs it to `/data/payloads/`, adds it to GoldHEN AutoRun and starts the gallery. The console needs an internet connection for this step.
+4. Open `http://<YOUR_PS4_IP>:8880/` in a phone or computer browser (the app also shows the gallery address with your console's LAN IP).
+
+To update later, just open the app again — it detects a newer release and offers **Update**. To remove the gallery, choose **Delete** in the app and confirm: it stops the gallery, removes the AutoRun entry and deletes the ELF. The app itself stays installed, so you can reinstall any time.
+
+<details>
+<summary>Alternative: install from a computer (Python) or manually</summary>
+
+**From a computer (Python 3):**
 
 ```bash
 git clone https://github.com/Sleryfink/ps4-capture-gallery-web ps4-capture-gallery-web
@@ -69,46 +79,19 @@ cd ps4-capture-gallery-web
 python3 tools/install.py 192.168.1.106
 ```
 
-Use your PS4's IP address instead of the example above. The installer downloads the latest release, verifies its SHA-256, uploads it to the console, adds it to AutoRun, and starts the gallery.
+Use your PS4's IP address instead of the example above. The installer downloads the latest release, verifies its SHA-256, uploads it to the console, adds it to AutoRun, and starts the gallery. `--local` installs `payload/ps4-gallery.elf` built from this checkout (build it first with `python3 tools/build.py`); `--no-launch` installs without starting it immediately.
 
-Then open `http://<YOUR_PS4_IP>:8880/` in a phone or computer browser.
+**Manually (FTP client):** upload [`ps4-gallery.elf` from the latest release](https://github.com/Sleryfink/ps4-capture-gallery-web/releases/latest/download/ps4-gallery.elf) to `/data/payloads/` over FTP (port `2121`), then on the PS4 open **GoldHEN → Utilities → PayLoader LaunchPad**, highlight `ps4-gallery.elf`, press **Square (□)** to add it to AutoRun and **Cross (×)** to start it now (or reload GoldHEN). The Square-button AutoRun flow requires GoldHEN 2.4b18.10 or later. GoldHEN adds `/user/data/payloads/ps4-gallery.elf = 1` to the `[AutoRun]` section of `/data/GoldHEN/payloads.ini`; pressing Square again removes it. You can also launch it from a computer with `nc <PS4_IP> 9090 < ps4-gallery.elf`.
 
-<details>
-<summary>Installer details</summary>
-
-- `--local` installs `payload/ps4-gallery.elf` built from this checkout (build it first with `python3 tools/build.py`).
-- `--no-launch` installs the payload without starting it immediately.
-
-</details>
-
-### Option 2. Manual
-
-**You need:** an FTP client and [`ps4-gallery.elf` from the latest release](https://github.com/Sleryfink/ps4-capture-gallery-web/releases/latest/download/ps4-gallery.elf).
-
-1. Upload `ps4-gallery.elf` to `/data/payloads/` over FTP (port `2121`).
-2. On the PS4, open **GoldHEN → Utilities → PayLoader LaunchPad**.
-3. Highlight `ps4-gallery.elf` and press **Square (□)** to add it to AutoRun.
-4. Press **Cross (×)** to start it now, or reload GoldHEN.
-5. Open `http://<YOUR_PS4_IP>:8880/` in a phone or computer browser.
-
-> The Square-button AutoRun flow requires GoldHEN 2.4b18.10 or later.
-
-<details>
-<summary>Manual installation details</summary>
-
-- Pressing Square again removes the payload from AutoRun.
-- GoldHEN adds `/user/data/payloads/ps4-gallery.elf = 1` to the `[AutoRun]` section of `/data/GoldHEN/payloads.ini`.
-- You can also launch it from a computer with `nc <PS4_IP> 9090 < ps4-gallery.elf`.
-
-</details>
-
-### Uninstall
+**Uninstall from a computer:**
 
 ```bash
 python3 tools/uninstall.py 192.168.1.106
 ```
 
 This removes the AutoRun entry and the ELF. Other AutoRun entries stay untouched.
+
+</details>
 
 ## How it works
 
@@ -136,7 +119,7 @@ The full build guide for macOS and Linux, Makefile targets, release publishing, 
 │   ├── install.py          # installation over FTP + BinLoader
 │   ├── uninstall.py        # removal from the console
 │   └── demo_fixtures.py    # local demo data for tests
-├── mockups/                # early interface mockups
+├── pkg/                    # PKG installer app (OpenOrbis, SLER00001)
 ├── docs/
 │   ├── architecture.md     # architecture, API, security
 │   ├── build.md            # building from source
