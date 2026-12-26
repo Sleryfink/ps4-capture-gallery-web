@@ -66,7 +66,7 @@ Then send it through BinLoader and check that the console stays up and does not 
 
 ## PKG installer app
 
-A small OpenOrbis home-screen app (`pkg/launcher.c`, Title ID `SLER00001`) packages into a `.pkg` for stores like PKG-Zone/Homebrew Store. It manages the payload on-console: shows the installed version, checks the latest GitHub release, and offers Install/Update (download + SHA-256 verify + AutoRun + restart) or Delete. The current payload is only replaced after a successful checksum verification.
+A small OpenOrbis home-screen app (`pkg/launcher.c`, Title ID `SLER00001`) packages into a `.pkg` for stores like PKG-Zone/Homebrew Store. It manages the payload on-console: shows the installed version, checks the `elf` GitHub release, and offers Install/Update (download + SHA-256 verify + AutoRun + restart) or Delete. The current payload is only replaced after a successful checksum verification.
 
 ```bash
 make pkg        # needs the OpenOrbis toolchain v0.5.4 in .toolchains/oo (gitignored)
@@ -79,7 +79,8 @@ The tracked app icon (`pkg/sce_sys/icon0.png`, 512×512) is a simple placeholder
 ```bash
 make release                                  # payload/ps4-gallery.elf + SHA256SUMS.txt
 make ps4-test PORT_TEST=7780                  # verify on the test port before publishing
-gh release create vX.Y.Z payload/ps4-gallery.elf payload/SLER00001-ps4-gallery-web-installer.pkg SHA256SUMS.txt --title "vX.Y.Z" --notes "..."
+gh release create elf payload/ps4-gallery.elf SHA256SUMS.txt --title "[ELF] vX.Y.Z" --notes "..."
+gh release create pkg payload/SLER00001-ps4-gallery-web-installer.pkg --title "[PKG] vX.Y.Z Installer" --notes "..."
 ```
 
 After publishing, `tools/install.py <PS4_IP>` downloads the fresh binary from the `elf` release (`releases/download/elf`) and verifies its SHA-256 against `SHA256SUMS.txt`. Use `--local` only when installing an ELF built from this checkout with `tools/build.py`. The installer app (`pkg/launcher.c`) targets the same `elf` tag explicitly; the `pkg` tag holds only the installer PKG itself.
