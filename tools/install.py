@@ -137,8 +137,25 @@ def github_slug():
 
 
 def release_url():
-    """Directory URL holding the latest release assets on GitHub."""
+    """Directory URL of the newest elf-v* release assets on GitHub.
+
+    Releases are listed newest-first by the API, so the first tag
+    starting with "elf-" wins. Falls back to the bare "elf" tag.
+    """
     slug = github_slug() or DEFAULT_REPO
+    try:
+        import json
+        req = urllib.request.Request(
+            f"https://api.github.com/repos/{slug}/releases?per_page=30",
+            headers={"User-Agent": "ps4-gallery-installer",
+                     "Accept": "application/vnd.github+json"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            for rel in json.load(r):
+                tag = rel.get("tag_name") or ""
+                if tag.startswith("elf-"):
+                    return f"https://github.com/{slug}/releases/download/{tag}"
+    except Exception:
+        pass
     return f"https://github.com/{slug}/releases/download/elf"
 
 

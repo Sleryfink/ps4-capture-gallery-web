@@ -44,13 +44,16 @@
 #include <orbis/UserService.h>
 
 #ifndef APP_VERSION
-#define APP_VERSION "2.4.7"
+#define APP_VERSION "2.4.8"
 #endif
 
 #define REPO_URL     "https://github.com/Sleryfink/ps4-capture-gallery-web"
-/* Payload releases live under the plain "elf" tag (the "pkg" tag holds
- * only the installer PKG); always fetch that tag explicitly so a PKG
- * release can never be mistaken for the payload release. */
+/* Payload releases are tagged elf-vX.Y.Z (the installer PKG lives under
+ * pkg-vX.Y.Z). The app lists releases and picks the newest elf-* one,
+ * so a PKG release can never be mistaken for the payload release and
+ * old elf releases stay available. The bare "elf" tag is only a
+ * legacy fallback. */
+#define API_LIST_URL "https://api.github.com/repos/Sleryfink/ps4-capture-gallery-web/releases?per_page=30"
 #define API_URL      "https://api.github.com/repos/Sleryfink/ps4-capture-gallery-web/releases/tags/elf"
 #define LATEST_URL   REPO_URL "/releases/tag/elf"
 #define DOWNLOAD_URL REPO_URL "/releases/download/elf"
@@ -543,33 +546,71 @@ static int find_asset_url(const char *json, const char *asset_name, char *out, s
 
 /* Latest release tag + API asset URLs. Falls back to the direct
  * /releases/latest redirect for the tag when the API call fails. */
+/* Parse one release JSON object (NUL-terminated copy): display version
+ * from its title ("[ELF] v1.0.0" -> "1.0.0", falling back to the tag),
+ * plus the ELF/sums asset URLs. Returns 1 when an elf asset was found. */
+static int parse_release_block(char *block, char *tag, size_t cap) {
+    char rawtag[128] = "";
+    tag[0] = 0;
+    if (json_value_string(block, "tag_name", rawtag, sizeof rawtag))
+        snprintf(tag, cap, "%s", rawtag[0] == 'v' ? rawtag + 1 : rawtag);
+    /* Display the numeric version from the title; the tag ("elf-v1.0.0")
+     * only routes the download. Only a numeric-looking title wins. */
+    char rawname[128] = "";
+    if (json_value_string(block, "name", rawname, sizeof rawname)) {
+        const char *n = rawname;
+        if (n[0] == '[') { /* "[ELF] v1.0.0" -> skip the bracket prefix */
+            const char *cl = strchr(n, ']');
+            if (cl) { n = cl + 1; while (*n == ' ') n++; }
+        }
+        if (n[0] == 'v') n++;
+        if (*n >= '0' && *n <= '9') snprintf(tag, cap, "%s", n);
+    }
+    find_asset_url(block, ELF_NAME, g_api_elf_url, sizeof g_api_elf_url);
+    find_asset_url(block, SUMS_NAME, g_api_sums_url, sizeof g_api_sums_url);
+    return g_api_elf_url[0] != 0;
+}
+
 static void fetch_release_info(char *tag, size_t cap) {
     tag[0] = 0;
     g_api_elf_url[0] = 0;
     g_api_sums_url[0] = 0;
-    char *api = NULL;
-    if (download_mem_accept(API_URL, &api, "application/vnd.github+json") && api) {
-        char rawtag[128] = "";
-        if (json_value_string(api, "tag_name", rawtag, sizeof rawtag))
-            snprintf(tag, cap, "%s", rawtag[0] == 'v' ? rawtag + 1 : rawtag);
-        /* Display the release title ("v1.0.0") instead of the bare tag
-         * ("elf"): the tag routes the download, the title is the version
-         * a human should see. Only a numeric-looking title wins. */
-        char rawname[128] = "";
-        if (json_value_string(api, "name", rawname, sizeof rawname)) {
-            const char *n = rawname;
-            if (n[0] == '[') { /* "[ELF] v1.0.0" -> skip the bracket prefix */
-                const char *cl = strchr(n, ']');
-                if (cl) { n = cl + 1; while (*n == ' ') n++; }
+    /* Newest-first list from the API: take the first release whose tag
+     * starts with "elf-". Each release object ends where the next
+     * "tag_name" begins; copy that slice and parse it on its own. */
+    char *list = NULL;
+    if (download_mem_accept(API_LIST_URL, &list, "application/vnd.github+json") && list) {
+        for (const char *p = list; (p = strstr(p, "\"tag_name\"")) != NULL;) {
+            const char *v = strchr(p, ':');
+            if (!v) break;
+            v++;
+            while (*v == ' ' || *v == '\t' || *v == '"') v++;
+            const char *next = strstr(p + 10, "\"tag_name\"");
+            if (strncmp(v, "elf-", 4) == 0) {
+                size_t blen = next ? (size_t)(next - p) : strlen(p);
+                char *block = malloc(blen + 1);
+                if (!block) break;
+                memcpy(block, p, blen);
+                block[blen] = 0;
+                int ok = parse_release_block(block, tag, cap);
+                free(block);
+                logf_("release info (list): tag=%s elf_asset=%s sums_asset=%s", tag,
+                      g_api_elf_url[0] ? "found" : "missing",
+                      g_api_sums_url[0] ? "found" : "missing");
+                free(list);
+                if (ok) return;
+                break; /* newest elf-* found but unusable: legacy fallback */
             }
-            if (n[0] == 'v') n++;
-            if (*n >= '0' && *n <= '9') snprintf(tag, cap, "%s", n);
+            if (!next) break;
+            p = next;
         }
-        find_asset_url(api, ELF_NAME, g_api_elf_url, sizeof g_api_elf_url);
-        find_asset_url(api, SUMS_NAME, g_api_sums_url, sizeof g_api_sums_url);
-        logf_("release info: tag=%s elf_asset=%s sums_asset=%s", tag,
-              g_api_elf_url[0] ? "found" : "missing",
-              g_api_sums_url[0] ? "found" : "missing");
+        free(list);
+    }
+    /* Legacy fallback: the bare "elf" tag, then the web redirect. */
+    char *api = NULL;
+    if (download_mem_accept(API_URL, &api, "application/vnd.github+json") && api &&
+        parse_release_block(api, tag, cap)) {
+        logf_("release info (legacy elf tag): tag=%s", tag);
         free(api);
         return;
     }

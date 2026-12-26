@@ -79,11 +79,11 @@ The tracked app icon (`pkg/sce_sys/icon0.png`, 512×512) is a simple placeholder
 ```bash
 make release                                  # payload/ps4-gallery.elf + SHA256SUMS.txt
 make ps4-test PORT_TEST=7780                  # verify on the test port before publishing
-gh release create elf payload/ps4-gallery.elf SHA256SUMS.txt --title "[ELF] vX.Y.Z" --notes "..."
-gh release create pkg payload/SLER00001-ps4-gallery-web-installer.pkg --title "[PKG] vX.Y.Z Installer" --notes "..."
+gh release create elf-vX.Y.Z payload/ps4-gallery.elf SHA256SUMS.txt --title "[ELF] vX.Y.Z" --notes "..."
+gh release create pkg-vX.Y.Z payload/SLER00001-ps4-gallery-web-installer.pkg --title "[PKG] vX.Y.Z Installer" --notes "..."
 ```
 
-After publishing, `tools/install.py <PS4_IP>` downloads the fresh binary from the `elf` release (`releases/download/elf`) and verifies its SHA-256 against `SHA256SUMS.txt`. Use `--local` only when installing an ELF built from this checkout with `tools/build.py`. The installer app (`pkg/launcher.c`) targets the same `elf` tag explicitly; the `pkg` tag holds only the installer PKG itself.
+After publishing, `tools/install.py <PS4_IP>` finds the newest `elf-v*` release via the GitHub API and downloads from `releases/download/<tag>`, verifying the SHA-256 against `SHA256SUMS.txt`. Use `--local` only when installing an ELF built from this checkout with `tools/build.py`. The installer app (`pkg/launcher.c`) does the same prefix search on-console; `pkg-v*` releases hold only the installer PKG itself.
 
 ## Host test without a console
 
