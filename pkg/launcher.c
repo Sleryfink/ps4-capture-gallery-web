@@ -44,7 +44,7 @@
 #include <orbis/UserService.h>
 
 #ifndef APP_VERSION
-#define APP_VERSION "2.4.6"
+#define APP_VERSION "2.4.7"
 #endif
 
 #define REPO_URL     "https://github.com/Sleryfink/ps4-capture-gallery-web"
@@ -557,7 +557,12 @@ static void fetch_release_info(char *tag, size_t cap) {
          * a human should see. Only a numeric-looking title wins. */
         char rawname[128] = "";
         if (json_value_string(api, "name", rawname, sizeof rawname)) {
-            const char *n = rawname[0] == 'v' ? rawname + 1 : rawname;
+            const char *n = rawname;
+            if (n[0] == '[') { /* "[ELF] v1.0.0" -> skip the bracket prefix */
+                const char *cl = strchr(n, ']');
+                if (cl) { n = cl + 1; while (*n == ' ') n++; }
+            }
+            if (n[0] == 'v') n++;
             if (*n >= '0' && *n <= '9') snprintf(tag, cap, "%s", n);
         }
         find_asset_url(api, ELF_NAME, g_api_elf_url, sizeof g_api_elf_url);
