@@ -1,22 +1,14 @@
 # PS4 Capture Gallery Web
 
-<div align="center">
+A lightweight web gallery for screenshots and video clips from a jailbroken PS4. A single custom PIE ELF payload runs in the background while you play and serves the gallery directly from the console.
 
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Latest release](https://img.shields.io/github/v/release/Sleryfink/ps4-capture-gallery-web?label=Latest%20release&color=success)](https://github.com/Sleryfink/ps4-capture-gallery-web/releases/latest)
-[![Platform](https://img.shields.io/badge/Platform-PS4%20%7C%20GoldHEN-1f2328)](https://github.com/GoldHEN/GoldHEN)
+Open it from a phone or computer on the same local network:
 
-**A lightweight web gallery for screenshots and video clips from a jailbroken PS4.**
+```text
+http://<IP_OF_YOUR_PS4>:8880/
+```
 
-Designed and built by **[Sleryfink](https://github.com/Sleryfink)** — a single custom PIE ELF payload runs in the background while you play and serves the gallery directly from the console.
-
-</div>
-
-Open it from a phone or computer on the same local network: `http://<IP_OF_YOUR_PS4>:8880/`
-
-<div align="center">
-  <img src="docs/screenshots/gallery-timeline.jpg" alt="Gallery home page: day-by-day timeline and grid of captures" width="100%">
-</div>
+![Gallery home page: day-by-day timeline and grid of captures](docs/screenshots/gallery-timeline.jpg)
 
 ## Contents
 
