@@ -44,19 +44,18 @@
 #include <orbis/UserService.h>
 
 #ifndef APP_VERSION
-#define APP_VERSION "2.4.8"
+#define APP_VERSION "2.4.9"
 #endif
 
 #define REPO_URL     "https://github.com/Sleryfink/ps4-capture-gallery-web"
 /* Payload releases are tagged elf-vX.Y.Z (the installer PKG lives under
  * pkg-vX.Y.Z). The app lists releases and picks the newest elf-* one,
  * so a PKG release can never be mistaken for the payload release and
- * old elf releases stay available. The bare "elf" tag is only a
- * legacy fallback. */
+ * old elf releases stay available. There is no bare "elf" tag anymore:
+ * fallbacks build the download URL from the tag that was actually
+ * found (g_elf_tag), never from a fixed tag. */
 #define API_LIST_URL "https://api.github.com/repos/Sleryfink/ps4-capture-gallery-web/releases?per_page=30"
-#define API_URL      "https://api.github.com/repos/Sleryfink/ps4-capture-gallery-web/releases/tags/elf"
-#define LATEST_URL   REPO_URL "/releases/tag/elf"
-#define DOWNLOAD_URL REPO_URL "/releases/download/elf"
+#define DOWNLOAD_URL_FMT REPO_URL "/releases/download/%s"
 #define ELF_NAME     "ps4-gallery.elf"
 #define SUMS_NAME    "SHA256SUMS.txt"
 
@@ -480,26 +479,12 @@ static int download_mem_api(const char *url, char **out) {
     return http_fetch(url, NULL, out, "application/octet-stream");
 }
 
-/* Fallback latest tag ("1.2.3", leading v stripped) from the Location
- * header of GET /releases/latest. Empty on any failure. */
-static void fetch_latest_tag_direct(char *out, size_t cap) {
-    out[0] = 0;
-    if (!http_init()) { logf_("http init failed (tag)"); return; }
-    char redirect[2048];
-    int32_t status = 0;
-    http_get_once(LATEST_URL, NULL, NULL, NULL, 0, redirect, sizeof redirect, &status);
-    const char *tag = strstr(redirect, "/tag/");
-    if (tag) {
-        tag += 5;
-        snprintf(out, cap, "%.*s", (int)strcspn(tag, "/?#\r\n "), tag);
-        if (out[0] == 'v') memmove(out, out + 1, strlen(out));
-    }
-    logf_("latest tag (direct): status=%d tag=%s", (int)status, out[0] ? out : "(none)");
-}
-
-/* API asset URLs from the latest-release JSON; empty when unavailable. */
+/* API asset URLs from the release JSON; empty when unavailable. */
 static char g_api_elf_url[2048] = "";
 static char g_api_sums_url[2048] = "";
+/* Full tag of the release chosen from the list, e.g. "elf-v1.0.0";
+ * used only to build direct download fallback URLs. */
+static char g_elf_tag[128] = "";
 
 /* First simple JSON string value for `key`, e.g. "tag_name": "v1.2.3". */
 static int json_value_string(const char *json, const char *key, char *out, size_t cap) {
@@ -552,8 +537,11 @@ static int find_asset_url(const char *json, const char *asset_name, char *out, s
 static int parse_release_block(char *block, char *tag, size_t cap) {
     char rawtag[128] = "";
     tag[0] = 0;
-    if (json_value_string(block, "tag_name", rawtag, sizeof rawtag))
+    g_elf_tag[0] = 0;
+    if (json_value_string(block, "tag_name", rawtag, sizeof rawtag)) {
         snprintf(tag, cap, "%s", rawtag[0] == 'v' ? rawtag + 1 : rawtag);
+        snprintf(g_elf_tag, sizeof g_elf_tag, "%s", rawtag);
+    }
     /* Display the numeric version from the title; the tag ("elf-v1.0.0")
      * only routes the download. Only a numeric-looking title wins. */
     char rawname[128] = "";
@@ -575,6 +563,7 @@ static void fetch_release_info(char *tag, size_t cap) {
     tag[0] = 0;
     g_api_elf_url[0] = 0;
     g_api_sums_url[0] = 0;
+    g_elf_tag[0] = 0;
     /* Newest-first list from the API: take the first release whose tag
      * starts with "elf-". Each release object ends where the next
      * "tag_name" begins; copy that slice and parse it on its own. */
@@ -606,17 +595,10 @@ static void fetch_release_info(char *tag, size_t cap) {
         }
         free(list);
     }
-    /* Legacy fallback: the bare "elf" tag, then the web redirect. */
-    char *api = NULL;
-    if (download_mem_accept(API_URL, &api, "application/vnd.github+json") && api &&
-        parse_release_block(api, tag, cap)) {
-        logf_("release info (legacy elf tag): tag=%s", tag);
-        free(api);
-        return;
-    }
-    free(api);
-    logf_("GitHub API release check failed, falling back to latest redirect");
-    fetch_latest_tag_direct(tag, cap);
+    /* No usable elf-* release from the list. There is no bare "elf"
+     * tag to fall back to anymore; leave tag empty and let the caller
+     * show the offline/Retry branch instead of guessing. */
+    logf_("no elf-* release found in list");
 }
 
 /* Expected SHA-256 of the latest release ELF: API asset URL first,
@@ -629,10 +611,10 @@ static int fetch_expected_hash(char out[65]) {
         ok = download_mem_api(g_api_sums_url, &sums);
         if (!ok) logf_("SHA256SUMS via API asset failed, trying direct URL");
     }
-    if (!ok || !sums) {
+    if ((!ok || !sums) && g_elf_tag[0]) {
         free(sums);
         sums = NULL;
-        char *url = strfmt("%s/%s", DOWNLOAD_URL, SUMS_NAME);
+        char *url = strfmt(DOWNLOAD_URL_FMT "/%s", g_elf_tag, SUMS_NAME);
         ok = url && download_mem(url, &sums);
         free(url);
     }
@@ -648,7 +630,8 @@ static int fetch_expected_hash(char out[65]) {
 static int download_elf_file(const char *path) {
     if (g_api_elf_url[0] && download_file_api(g_api_elf_url, path)) return 1;
     if (g_api_elf_url[0]) logf_("ELF via API asset failed, trying direct URL");
-    char *url = strfmt("%s/%s", DOWNLOAD_URL, ELF_NAME);
+    if (!g_elf_tag[0]) return 0;
+    char *url = strfmt(DOWNLOAD_URL_FMT "/%s", g_elf_tag, ELF_NAME);
     int ok = url && download_file(url, path);
     free(url);
     return ok;
