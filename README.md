@@ -68,8 +68,10 @@ Everything after installing the PKG happens on the console itself — no compute
 
 To update later, just open the app again — it detects a newer release and offers **Update**. To remove the gallery, choose **Delete** in the app and confirm: it stops the gallery, removes the AutoRun entry and deletes the ELF. The app itself stays installed, so you can reinstall any time.
 
+### Alternative: install from a computer or manually
+
 <details>
-<summary>Alternative: install from a computer (Python) or manually</summary>
+<summary>Show alternative methods</summary>
 
 **From a computer (Python 3):**
 
