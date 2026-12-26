@@ -44,7 +44,7 @@
 #include <orbis/UserService.h>
 
 #ifndef APP_VERSION
-#define APP_VERSION "2.4.5"
+#define APP_VERSION "2.4.6"
 #endif
 
 #define REPO_URL     "https://github.com/Sleryfink/ps4-capture-gallery-web"
@@ -552,6 +552,14 @@ static void fetch_release_info(char *tag, size_t cap) {
         char rawtag[128] = "";
         if (json_value_string(api, "tag_name", rawtag, sizeof rawtag))
             snprintf(tag, cap, "%s", rawtag[0] == 'v' ? rawtag + 1 : rawtag);
+        /* Display the release title ("v1.0.0") instead of the bare tag
+         * ("elf"): the tag routes the download, the title is the version
+         * a human should see. Only a numeric-looking title wins. */
+        char rawname[128] = "";
+        if (json_value_string(api, "name", rawname, sizeof rawname)) {
+            const char *n = rawname[0] == 'v' ? rawname + 1 : rawname;
+            if (*n >= '0' && *n <= '9') snprintf(tag, cap, "%s", n);
+        }
         find_asset_url(api, ELF_NAME, g_api_elf_url, sizeof g_api_elf_url);
         find_asset_url(api, SUMS_NAME, g_api_sums_url, sizeof g_api_sums_url);
         logf_("release info: tag=%s elf_asset=%s sums_asset=%s", tag,
@@ -1036,7 +1044,7 @@ int main(void) {
         }
         char inst_str[96], latest_str[96];
         version_label(inst_str, sizeof inst_str, has_payload ? local_ver : NULL,
-                      has_payload ? "installed (version unknown)" : "not installed");
+                      has_payload ? "unknown version" : "not installed");
 
         char latest_ver[64] = "", expected[65] = "";
         fetch_release_info(latest_ver, sizeof latest_ver);
