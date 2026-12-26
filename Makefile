@@ -5,7 +5,7 @@
 #   make page       regenerate src/gallery_page.h from webroot/index.html
 #   make host       desktop test binary (port 18880, reads ./fixtures/)
 #   make sdk        download ps4-payload-dev SDK v0.9 into .sdk/ (gitignored)
-#   make release     build payload + SHA256SUMS.txt for a GitHub Release
+#   make release     build payload + SHA256SUMS.txt for the elf-v* GitHub Release
 #   make clean
 #
 # Requires: LLVM (brew install llvm@21; LLVM_CONFIG env or found in PATH),
@@ -74,7 +74,7 @@ fixtures:
 
 release: ps4
 	python3 -c "import hashlib,pathlib; d=pathlib.Path('payload/ps4-gallery.elf').read_bytes(); pathlib.Path('SHA256SUMS.txt').write_text(hashlib.sha256(d).hexdigest()+'  ps4-gallery.elf\n')"
-	@echo "Release assets ready: payload/ps4-gallery.elf + SHA256SUMS.txt (upload both to the GitHub Release)"
+	@echo "Release assets ready: payload/ps4-gallery.elf + SHA256SUMS.txt (upload both to the elf-v* GitHub Release)"
 
 pkg:
 	$(MAKE) -C pkg

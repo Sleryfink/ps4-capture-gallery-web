@@ -1,6 +1,6 @@
 # PS4 Capture Gallery Web — PKG installer app (OpenOrbis, macOS).
 #
-#   make        build ps4-gallery-web.pkg into ../payload/
+#   make        build SLER00001-ps4-gallery-web-installer.pkg into ../payload/
 #   make clean  remove build artifacts
 #
 # Resolves the toolchain from: $OO_PS4_TOOLCHAIN, else
@@ -22,18 +22,17 @@ export OO_PS4_TOOLCHAIN := $(OO)
 CC      := /opt/homebrew/opt/llvm@21/bin/clang
 LD      := /opt/homebrew/opt/llvm@21/bin/ld.lld
 CREATOR := $(OO)/bin/$(CDIR)/create-gp4
-FSELF   := $(OO)/bin/$(CDIR)/create-fself-macos
+FSELF   := $(OO)/bin/$(CDIR)/create-fself$(if $(filter Darwin,$(UNAME_S)),-macos)
 PKGTOOL := $(OO)/bin/$(CDIR)/PkgTool.Core
 
 TITLE_ID    := SLER00001
 CONTENT_ID  := IV0000-$(TITLE_ID)_00-SLERINSTALLER000
 TITLE       := PS4 Capture Gallery Web Installer
-VERSION     ?= 1.19
-APP_VERSION ?= 2.4.9
+VERSION     ?= 1.20
+APP_VERSION ?= 2.5.0
 
 LIBS    := -lc -lkernel -lSceNet -lSceSsl -lSceHttp -lSceSysmodule \
-           -lSceCommonDialog -lSceMsgDialog -lSceUserService \
-           -lSceSystemService -lSceWebBrowserDialog
+           -lSceCommonDialog -lSceMsgDialog -lSceSystemService
 CFLAGS  := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -O2 -Wall -Wextra \
            -Wno-unused-parameter -isysroot $(OO) -isystem $(OO)/include \
            -DAPP_VERSION='"$(APP_VERSION)"'

@@ -12,8 +12,8 @@ Access is restricted to a whitelist:
 GET/HEAD only, no writes, no traversal. No WebDAV, no OrbisShell.
 
 This installer only installs a payload; it never builds one. By default
-it downloads the latest release from GitHub Releases (the ELF is not
-tracked in git) and verifies its SHA-256. With --local it installs the
+it downloads the newest elf-v* release from GitHub Releases (the ELF is
+not tracked in git) and verifies its SHA-256. With --local it installs the
 already-built payload/ps4-gallery.elf from this checkout instead — build
 that file first with tools/build.py (or make ps4).
 
@@ -28,6 +28,7 @@ Safe to re-run. Upgrading from the WebDAV edition removes its AutoRun entry.
 import ftplib
 import hashlib
 import io
+import json
 import os
 import re
 import socket
@@ -80,8 +81,8 @@ def ensure_autorun(ftp):
     print("  payloads.ini updated")
 
 
-def stop_webdav(ip):
-    # Raw HTTP: urllib's default handling got 403 from the WebDAV server.
+def stop_gallery(ip):
+    # Raw HTTP: urllib's default handling got 403 from the gallery server.
     try:
         s = socket.create_connection((ip, 8880), timeout=5)
         s.sendall(b"GET /stop HTTP/1.1\r\nHost: " + ip.encode() +
@@ -139,24 +140,32 @@ def github_slug():
 def release_url():
     """Directory URL of the newest elf-v* release assets on GitHub.
 
-    Releases are listed newest-first by the API, so the first tag
-    starting with "elf-" wins. Falls back to the bare "elf" tag.
+    The highest elf-vX.Y.Z tag wins (the API lists by creation date,
+    not by version). There is no bare "elf" release to fall back to;
+    fail loudly instead of downloading from a dead URL.
     """
     slug = github_slug() or DEFAULT_REPO
     try:
-        import json
         req = urllib.request.Request(
-            f"https://api.github.com/repos/{slug}/releases?per_page=30",
+            f"https://api.github.com/repos/{slug}/releases?per_page=100",
             headers={"User-Agent": "ps4-gallery-installer",
                      "Accept": "application/vnd.github+json"})
         with urllib.request.urlopen(req, timeout=30) as r:
+            best = None
             for rel in json.load(r):
                 tag = rel.get("tag_name") or ""
-                if tag.startswith("elf-"):
-                    return f"https://github.com/{slug}/releases/download/{tag}"
-    except Exception:
-        pass
-    return f"https://github.com/{slug}/releases/download/elf"
+                m = re.fullmatch(r"elf-v(\d+)\.(\d+)\.(\d+)", tag)
+                if m and (best is None or tuple(map(int, m.groups())) > best[0]):
+                    best = (tuple(map(int, m.groups())), tag)
+            if best:
+                return f"https://github.com/{slug}/releases/download/{best[1]}"
+    except Exception as e:
+        sys.exit(f"ERROR: cannot list GitHub releases: {e}\n"
+                 "Check the internet connection, or build locally with "
+                 "tools/build.py and re-run with --local.")
+    sys.exit("ERROR: no elf-v* release found on GitHub.\n"
+             "Publish one first (see docs/build.md), or build locally "
+             "with tools/build.py and re-run with --local.")
 
 
 def download_release(base_url, dest):
@@ -201,7 +210,7 @@ def get_payload(args):
                      "Build it first with `python3 tools/build.py`, then re-run with --local.")
         print(f"Payload: {dest} (local build)")
         return dest
-    print("Payload: downloading the latest GitHub Release…")
+    print("Payload: downloading the newest elf-v* GitHub Release…")
     download_release(release_url(), dest)
     return dest
 
@@ -253,7 +262,7 @@ def main():
         return
 
     print("[3/3] Launching…")
-    stop_webdav(ip)
+    stop_gallery(ip)
     send_payload(ip, payload_path)
     time.sleep(2)
 

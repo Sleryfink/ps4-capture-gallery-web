@@ -3,19 +3,19 @@
  *
  * SPDX-License-Identifier: GPL-3.0-only
  *
- * On launch this app checks the latest GitHub release and brings
- * /data/payloads/ps4-gallery.elf up to date automatically:
+ * On launch this app checks the newest elf-v* GitHub release and
+ * brings /data/payloads/ps4-gallery.elf up to date:
  *   - missing payload, or installed SHA-256 different from the release:
  *     download ps4-gallery.elf, verify SHA-256, atomically replace it,
  *     ensure the GoldHEN AutoRun line, restart a running gallery via
  *     /stop + BinLoader loopback (best effort)
- *   - menu chain (two word buttons per dialog, confirm = system enter
- *     button, back = the other one; inverted on JP-assigned consoles):
+ *   - menu chain (two word buttons per dialog; the firmware follows
+ *     the system button assignment via ATTRIBUTE=0x20):
  *     missing/outdated -> Install|Update / Exit; up to date -> OK / Delete;
  *     Delete -> Cancel / Delete; offline -> Retry / Delete
  *
  * Release check uses the GitHub API asset URLs first (small redirect
- * headers) and falls back to plain /releases/latest/download URLs.
+ * headers) and falls back to the direct download URL for the found tag.
  * Up-to-date == installed hash equals the hash in SHA256SUMS.txt.
  * Delete stops the gallery, drops the AutoRun line and unlinks the ELF;
  * this app itself stays installed. Every step is logged to
@@ -41,10 +41,9 @@
 #include <orbis/Ssl.h>
 #include <orbis/Sysmodule.h>
 #include <orbis/SystemService.h>
-#include <orbis/UserService.h>
 
 #ifndef APP_VERSION
-#define APP_VERSION "2.4.9"
+#define APP_VERSION "2.5.0"
 #endif
 
 #define REPO_URL     "https://github.com/Sleryfink/ps4-capture-gallery-web"
@@ -54,7 +53,7 @@
  * old elf releases stay available. There is no bare "elf" tag anymore:
  * fallbacks build the download URL from the tag that was actually
  * found (g_elf_tag), never from a fixed tag. */
-#define API_LIST_URL "https://api.github.com/repos/Sleryfink/ps4-capture-gallery-web/releases?per_page=30"
+#define API_LIST_URL "https://api.github.com/repos/Sleryfink/ps4-capture-gallery-web/releases?per_page=100"
 #define DOWNLOAD_URL_FMT REPO_URL "/releases/download/%s"
 #define ELF_NAME     "ps4-gallery.elf"
 #define SUMS_NAME    "SHA256SUMS.txt"
@@ -86,8 +85,6 @@ static char *strfmt(const char *fmt, ...) {
     va_end(ap);
     return xstrdup(buf);
 }
-
-static int32_t g_user_id = -1;
 
 static void logf_(const char *fmt, ...) {
     char line[1024], ts[32];
@@ -331,20 +328,17 @@ static const char *find_header_value(const char *headers, const char *name) {
     return NULL;
 }
 
-/* One GET attempt. With follow!=0 the template auto-follows redirects
- * (GitHub release assets 302 to a CDN); a leftover 3xx still reports its
- * Location through `redirect`. With follow==0 the first response is
- * returned as-is (used to read the /releases/latest tag).
+/* One GET attempt. The template auto-follows redirects (GitHub release
+ * assets 302 to a CDN); a leftover 3xx still reports its Location
+ * through `redirect` for manual following by http_fetch.
  * Body goes to dst_path, or to *dst_mem, or is discarded. */
 static int http_get_once(const char *url, const char *dst_path, char **dst_mem,
-                         const char *accept, int follow, char *redirect,
-                         size_t redirect_cap, int32_t *status_out) {
+                         const char *accept, char *redirect, size_t redirect_cap) {
     int tpl = 0, conn = 0, req = 0, ok = 0;
     FILE *f = NULL;
     char *mem = NULL;
     size_t mem_len = 0, mem_cap = 0;
     redirect[0] = 0;
-    if (status_out) *status_out = 0;
 
     tpl = sceHttpCreateTemplate(g_http_ctx, "Mozilla/5.0 (PlayStation 4)", ORBIS_HTTP_VERSION_1_1, 1);
     if (tpl < 0) { logf_("http template: 0x%08x", tpl); return 0; }
@@ -352,7 +346,7 @@ static int http_get_once(const char *url, const char *dst_path, char **dst_mem,
      * the default header limit is 5000 bytes. 0x2000 on the template is
      * the proven value used by elfldr/elf-arsenal. */
     sceHttpSetResponseHeaderMaxSize(tpl, 0x2000);
-    sceHttpSetAutoRedirect(tpl, follow ? 1 : 0);
+    sceHttpSetAutoRedirect(tpl, 1);
     sceHttpSetResolveTimeOut(tpl, 15u * 1000000u);
     sceHttpSetConnectTimeOut(tpl, 30u * 1000000u);
     sceHttpSetSendTimeOut(tpl, 30u * 1000000u);
@@ -375,7 +369,6 @@ static int http_get_once(const char *url, const char *dst_path, char **dst_mem,
         logf_("http status read failed for %s", url);
         goto done;
     }
-    if (status_out) *status_out = status;
     if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
         char *headers = NULL;
         size_t hsize = 0;
@@ -438,7 +431,7 @@ static int http_fetch(const char *url, const char *dst_path, char **dst_mem,
     for (int hop = 0; hop < 6; hop++) {
         char redirect[2048];
         if (http_get_once(current, dst_path, dst_mem, hop == 0 ? accept : NULL,
-                          1, redirect, sizeof redirect, NULL)) return 1;
+                          redirect, sizeof redirect)) return 1;
         if (!redirect[0]) return 0;
         if (strncmp(redirect, "http://", 7) == 0 || strncmp(redirect, "https://", 8) == 0) {
             snprintf(current, sizeof current, "%s", redirect);
@@ -529,14 +522,14 @@ static int find_asset_url(const char *json, const char *asset_name, char *out, s
     return out[0] != 0;
 }
 
-/* Latest release tag + API asset URLs. Falls back to the direct
- * /releases/latest redirect for the tag when the API call fails. */
 /* Parse one release JSON object (NUL-terminated copy): display version
  * from its title ("[ELF] v1.0.0" -> "1.0.0", falling back to the tag),
  * plus the ELF/sums asset URLs. Returns 1 when an elf asset was found. */
 static int parse_release_block(char *block, char *tag, size_t cap) {
     char rawtag[128] = "";
     tag[0] = 0;
+    g_api_elf_url[0] = 0;
+    g_api_sums_url[0] = 0;
     g_elf_tag[0] = 0;
     if (json_value_string(block, "tag_name", rawtag, sizeof rawtag)) {
         snprintf(tag, cap, "%s", rawtag[0] == 'v' ? rawtag + 1 : rawtag);
@@ -559,27 +552,58 @@ static int parse_release_block(char *block, char *tag, size_t cap) {
     return g_api_elf_url[0] != 0;
 }
 
+/* Parse "elf-v1.2.3" at p (just past the opening quote) into v[3]. */
+static int parse_elf_tag_version(const char *p, int v[3]) {
+    if (strncmp(p, "elf-v", 5) != 0) return 0;
+    p += 5;
+    for (int i = 0; i < 3; i++) {
+        if (*p < '0' || *p > '9') return 0;
+        v[i] = 0;
+        while (*p >= '0' && *p <= '9') v[i] = v[i] * 10 + (*p++ - '0');
+        if (i < 2) {
+            if (*p != '.') return 0;
+            p++;
+        }
+    }
+    return *p == '"';
+}
+
 static void fetch_release_info(char *tag, size_t cap) {
     tag[0] = 0;
     g_api_elf_url[0] = 0;
     g_api_sums_url[0] = 0;
     g_elf_tag[0] = 0;
-    /* Newest-first list from the API: take the first release whose tag
-     * starts with "elf-". Each release object ends where the next
-     * "tag_name" begins; copy that slice and parse it on its own. */
+    /* The API lists releases by creation date, not by version: scan
+     * every elf-vX.Y.Z tag and keep the highest version. Each release
+     * object ends where the next "tag_name" begins; copy that slice
+     * and parse it on its own. */
     char *list = NULL;
     if (download_mem_accept(API_LIST_URL, &list, "application/vnd.github+json") && list) {
+        const char *best = NULL, *best_next = NULL;
+        int best_v[3] = { -1, -1, -1 };
         for (const char *p = list; (p = strstr(p, "\"tag_name\"")) != NULL;) {
             const char *v = strchr(p, ':');
             if (!v) break;
             v++;
             while (*v == ' ' || *v == '\t' || *v == '"') v++;
             const char *next = strstr(p + 10, "\"tag_name\"");
-            if (strncmp(v, "elf-", 4) == 0) {
-                size_t blen = next ? (size_t)(next - p) : strlen(p);
-                char *block = malloc(blen + 1);
-                if (!block) break;
-                memcpy(block, p, blen);
+            int ver[3];
+            if (parse_elf_tag_version(v, ver) &&
+                (ver[0] > best_v[0] ||
+                 (ver[0] == best_v[0] && ver[1] > best_v[1]) ||
+                 (ver[0] == best_v[0] && ver[1] == best_v[1] && ver[2] > best_v[2]))) {
+                memcpy(best_v, ver, sizeof ver);
+                best = p;
+                best_next = next;
+            }
+            if (!next) break;
+            p = next;
+        }
+        if (best) {
+            size_t blen = best_next ? (size_t)(best_next - best) : strlen(best);
+            char *block = malloc(blen + 1);
+            if (block) {
+                memcpy(block, best, blen);
                 block[blen] = 0;
                 int ok = parse_release_block(block, tag, cap);
                 free(block);
@@ -588,21 +612,17 @@ static void fetch_release_info(char *tag, size_t cap) {
                       g_api_sums_url[0] ? "found" : "missing");
                 free(list);
                 if (ok) return;
-                break; /* newest elf-* found but unusable: legacy fallback */
             }
-            if (!next) break;
-            p = next;
         }
         free(list);
     }
-    /* No usable elf-* release from the list. There is no bare "elf"
-     * tag to fall back to anymore; leave tag empty and let the caller
-     * show the offline/Retry branch instead of guessing. */
+    /* No usable elf-* release from the list; leave tag empty and let
+     * the caller show the offline/Retry branch instead of guessing. */
     logf_("no elf-* release found in list");
 }
 
-/* Expected SHA-256 of the latest release ELF: API asset URL first,
- * plain latest/download URL as fallback. */
+/* Expected SHA-256 of the newest elf-v* ELF: API asset URL first,
+ * direct download URL for the found tag as fallback. */
 static int fetch_expected_hash(char out[65]) {
     out[0] = 0;
     char *sums = NULL;
@@ -621,12 +641,12 @@ static int fetch_expected_hash(char out[65]) {
     if (!ok || !sums) { logf_("SHA256SUMS download failed"); free(sums); return 0; }
     int found = parse_expected_hash(sums, out);
     free(sums);
-    logf_("latest expected sha256: %s", found ? out : "(not found)");
+    logf_("expected sha256: %s", found ? out : "(not found)");
     return found;
 }
 
-/* Download the latest ELF to `path`: API asset URL first (small redirect
- * headers), plain latest/download URL as fallback. */
+/* Download the newest elf-v* ELF to `path`: API asset URL first (small
+ * redirect headers), direct download URL for the found tag as fallback. */
 static int download_elf_file(const char *path) {
     if (g_api_elf_url[0] && download_file_api(g_api_elf_url, path)) return 1;
     if (g_api_elf_url[0]) logf_("ELF via API asset failed, trying direct URL");
@@ -886,7 +906,7 @@ static int ask_menu(const char *text, const char *msg1, const char *msg2, int *c
     buttons.msg1 = msg1;
     buttons.msg2 = msg2;
     user.buttonsParam = &buttons;
-    if (!msg_dialog_open(&param)) return 0;
+    if (!msg_dialog_open(&param)) return -1;
     msg_dialog_wait();
     sceMsgDialogClose();
     int have = dialog_result_poll(&res, "after Close");
@@ -908,7 +928,7 @@ static int ask_menu(const char *text, const char *msg1, const char *msg2, int *c
 
 /* ---------------------------------------------------------------- actions */
 
-/* Download + verify + install the latest ELF, given its expected hash.
+/* Download + verify + install the newest elf-v* ELF, given its hash.
  * Returns 1 on success. Failures are shown to the user. */
 static int install_known_hash(const char *expected) {
     int ok = download_elf_file(TMP_ELF);
@@ -967,8 +987,7 @@ static int install_known_hash(const char *expected) {
     return 1;
 }
 
-/* Delete the payload. The caller asks first (standard Yes/No dialog);
- * this only performs the removal and reports the result. */
+/* Delete the payload after confirmation; report only the result. */
 static void do_delete(void) {
     logf_("delete confirmed, removing payload");
     gallery_stop();
@@ -996,26 +1015,8 @@ static void app_exit(void) {
     for (;;) usleep(1000 * 1000);
 }
 
-/* System enter-button assignment (Settings) and language, log only:
- * sceMsgDialog draws its own icons from the firmware and does not
- * always follow this setting, so the dialog must be read as-is
- * (Apollo-style) rather than adapted by inversion. */
-static void read_system_params(void) {
-    int32_t v = -1, lang = -1;
-    int32_t rc1 = sceSystemServiceParamGetInt(ORBIS_SYSTEM_SERVICE_PARAM_ID_ENTER_BUTTON_ASSIGN, &v);
-    const char *what = v == ORBIS_SYSTEM_PARAM_ENTER_BUTTON_ASSIGN_CROSS ? "cross"
-                     : v == ORBIS_SYSTEM_PARAM_ENTER_BUTTON_ASSIGN_CIRCLE ? "circle" : "?";
-    int32_t rc2 = sceSystemServiceParamGetInt(ORBIS_SYSTEM_SERVICE_PARAM_ID_LANG, &lang);
-    logf_("sysparam: enter_button_assign rc=0x%08x value=%d (%s), lang rc=0x%08x value=%d",
-          (unsigned)rc1, (int)v, what, (unsigned)rc2, (int)lang);
-}
-
-
-
 static void version_label(char *out, size_t cap, const char *ver, const char *fallback) {
-    /* Prefix "v" only for numeric versions ("1.0.0" -> "v1.0.0"); the
-     * payload release tag is the plain word "elf", which must print
-     * as-is instead of "velf". */
+    /* Prefix "v" only for numeric versions ("1.0.0" -> "v1.0.0"). */
     if (ver && ver[0] >= '0' && ver[0] <= '9') snprintf(out, cap, "v%s", ver);
     else if (ver && ver[0]) snprintf(out, cap, "%s", ver);
     else snprintf(out, cap, "%s", fallback);
@@ -1043,16 +1044,7 @@ int main(void) {
     mkdir("/data/payloads", 0777);
     logf_("PS4 Capture Gallery Web updater %s (auto-update)", APP_VERSION);
 
-    sceUserServiceInitialize(NULL);
-    int32_t uid;
-    /* Logged for diagnostics only: dialogs open with userId=0 (Apollo
-     * style, see base_param). The foreground uid resolves fine here
-     * (491570279 on the owner's console) and is not the JP-layout cause. */
-    if (sceUserServiceGetForegroundUser(&uid) == 0 && uid != -1 && uid != 0xff) g_user_id = uid;
-    else if (sceUserServiceGetInitialUser(&uid) == 0 && uid != -1 && uid != 0xff) g_user_id = uid;
-    else g_user_id = 0;
-    logf_("foreground user id: %d (dialogs use userId=0)", (int)g_user_id);
-    /* Apollo init order (source/main.c): load MESSAGE_DIALOG, then the
+    /* Apollo init order: load MESSAGE_DIALOG, then the
      * INTERNAL_COMMON_DIALOG module, then sceCommonDialogInitialize().
      * We previously skipped the internal load; without it NPXS22010
      * renders the JP button layout (Circle=enter) even though the
@@ -1062,7 +1054,6 @@ int main(void) {
     int32_t irc = sceCommonDialogInitialize();
     logf_("dialog init: load_msg=0x%08x load_internal_cdlg=0x%08x common_init=0x%08x",
           (unsigned)lrc1, (unsigned)lrc2, (unsigned)irc);
-    read_system_params();
 
     for (;;) {
         int has_payload = file_exists(PAYLOAD_PATH);
@@ -1071,21 +1062,21 @@ int main(void) {
             payload_version_of(PAYLOAD_PATH, local_ver, sizeof local_ver);
             sha256_file_hex(PAYLOAD_PATH, local_hash);
         }
-        char inst_str[96], latest_str[96];
+        char inst_str[96], remote_str[96];
         version_label(inst_str, sizeof inst_str, has_payload ? local_ver : NULL,
                       has_payload ? "unknown version" : "not installed");
 
-        char latest_ver[64] = "", expected[65] = "";
-        fetch_release_info(latest_ver, sizeof latest_ver);
+        char remote_ver[64] = "", expected[65] = "";
+        fetch_release_info(remote_ver, sizeof remote_ver);
         int checked = fetch_expected_hash(expected);
-        version_label(latest_str, sizeof latest_str, latest_ver, "unknown (offline?)");
+        version_label(remote_str, sizeof remote_str, remote_ver, "unknown (offline?)");
         int up_to_date = has_payload && checked && local_hash[0] && !strcmp(local_hash, expected);
         /* A hand-installed payload may predate the version tag; when its
          * hash matches the release it IS that version — say so. */
-        if (up_to_date && latest_ver[0])
-            version_label(inst_str, sizeof inst_str, latest_ver, inst_str);
-        logf_("state: has=%d version=%s sha256=%.12s latest=%s checked=%d up_to_date=%d",
-              has_payload, local_ver, local_hash, latest_ver, checked, up_to_date);
+        if (up_to_date && remote_ver[0])
+            version_label(inst_str, sizeof inst_str, remote_ver, inst_str);
+        logf_("state: has=%d version=%s sha256=%.12s remote=%s checked=%d up_to_date=%d",
+              has_payload, local_ver, local_hash, remote_ver, checked, up_to_date);
 
         if (checked && !up_to_date) {
             /* Missing or outdated: Install/Update / Exit. */
@@ -1095,7 +1086,7 @@ int main(void) {
                      "Installed: %s\n"
                      "Latest release on GitHub: %s\n\n"
                      "%s",
-                     inst_str, latest_str,
+                     inst_str, remote_str,
                      has_payload ? "A newer release is available."
                                  : "No gallery payload is installed yet.");
             text[sizeof text - 1] = 0;
@@ -1103,7 +1094,7 @@ int main(void) {
             int b = ask_menu(text, has_payload ? "Update" : "Install", "Exit", &canceled);
             if (b < 0) continue; /* unreadable answer: show the menu again */
             if (b == ORBIS_MSG_DIALOG_BUTTON_ID_BUTTON1) {
-                logf_("%s confirmed, downloading latest release",
+                logf_("%s confirmed, downloading payload",
                       has_payload ? "update" : "install");
                 install_known_hash(expected);
             }
@@ -1121,7 +1112,7 @@ int main(void) {
                      "Latest release on GitHub: %s\n\n"
                      "You are up to date.\nStatus: %s\n"
                      "Gallery: %s (from a phone or computer on the same network)",
-                     inst_str, latest_str,
+                     inst_str, remote_str,
                      gallery_running() ? "running" : "starts with GoldHEN AutoRun",
                      gurl);
             text[sizeof text - 1] = 0;
@@ -1145,7 +1136,7 @@ int main(void) {
                      "Installed: %s\n"
                      "Latest release on GitHub: %s\n\n"
                      "Could not check the latest release (offline?).",
-                     inst_str, latest_str);
+                     inst_str, remote_str);
             text[sizeof text - 1] = 0;
             int canceled = 0;
             int b = ask_menu(text, "Retry", "Delete", &canceled);

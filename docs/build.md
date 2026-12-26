@@ -13,7 +13,7 @@ python3 tools/build.py
 python3 tools/install.py <PS4_IP> --local
 ```
 
-`tools/build.py` downloads the SDK into `.sdk/` first when it is missing, then runs the same `make sdk` / `make ps4` targets documented below. Building and installing stay separate: plain `tools/install.py <PS4_IP>` installs the latest GitHub release, and `--local` installs the ELF produced by the builder.
+`tools/build.py` downloads the SDK into `.sdk/` first when it is missing, then runs the same `make sdk` / `make ps4` targets documented below. Building and installing stay separate: plain `tools/install.py <PS4_IP>` installs the newest `elf-v*` GitHub release, and `--local` installs the ELF produced by the builder.
 
 ## macOS
 

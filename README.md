@@ -81,7 +81,7 @@ cd ps4-capture-gallery-web
 python3 tools/install.py 192.168.1.106
 ```
 
-Use your PS4's IP address instead of the example above. The installer downloads the latest release, verifies its SHA-256, uploads it to the console, adds it to AutoRun, and starts the gallery. `--local` installs `payload/ps4-gallery.elf` built from this checkout (build it first with `python3 tools/build.py`); `--no-launch` installs without starting it immediately.
+Use your PS4's IP address instead of the example above. The installer downloads the newest `elf-v*` release, verifies its SHA-256, uploads it to the console, adds it to AutoRun, and starts the gallery. `--local` installs `payload/ps4-gallery.elf` built from this checkout (build it first with `python3 tools/build.py`); `--no-launch` installs without starting it immediately.
 
 **Manually (FTP client):** upload [`ps4-gallery.elf` from the `elf-v1.0.0` release](https://github.com/Sleryfink/ps4-capture-gallery-web/releases/download/elf-v1.0.0/ps4-gallery.elf) to `/data/payloads/` over FTP (port `2121`), then on the PS4 open **GoldHEN → Utilities → PayLoader LaunchPad**, highlight `ps4-gallery.elf`, press **Square (□)** to add it to AutoRun and **Cross (×)** to start it now (or reload GoldHEN). The Square-button AutoRun flow requires GoldHEN 2.4b18.10 or later. GoldHEN adds `/user/data/payloads/ps4-gallery.elf = 1` to the `[AutoRun]` section of `/data/GoldHEN/payloads.ini`; pressing Square again removes it. You can also launch it from a computer with `nc <PS4_IP> 9090 < ps4-gallery.elf`.
 
