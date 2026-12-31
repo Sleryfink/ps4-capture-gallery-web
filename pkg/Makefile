@@ -28,8 +28,8 @@ PKGTOOL := $(OO)/bin/$(CDIR)/PkgTool.Core
 TITLE_ID    := SLER00001
 CONTENT_ID  := IV0000-$(TITLE_ID)_00-SLERINSTALLER000
 TITLE       := PS4 Capture Gallery Web Installer
-VERSION     ?= 1.20
-APP_VERSION ?= 2.7.0
+VERSION     ?= 1.21
+APP_VERSION ?= 2.8.0
 
 LIBS    := -lc -lkernel -lSceNet -lSceSsl -lSceHttp -lSceSysmodule \
            -lSceCommonDialog -lSceMsgDialog -lSceSystemService
@@ -51,18 +51,11 @@ $(BUILD)/launcher.o: launcher.c
 $(BUILD)/launcher.elf: $(BUILD)/launcher.o
 	$(LD) $(BUILD)/launcher.o -o $@ $(LDFLAGS)
 
-# The payload .bin built into this PKG as the offline fallback copy
-# (installed to /data/payloads when GitHub is unreachable). Build it
-# via the top-level Makefile if it is missing.
-../payload/ps4-gallery.bin:
-	$(MAKE) -C .. bin
-
-$(BUILD)/pkg/eboot.bin: $(BUILD)/launcher.elf ../payload/ps4-gallery.bin
+$(BUILD)/pkg/eboot.bin: $(BUILD)/launcher.elf
 	@mkdir -p $(BUILD)/pkg/sce_sys/about $(BUILD)/pkg/sce_module
-	$(FSELF) -in=$(BUILD)/launcher.elf -out=$(BUILD)/pkg/launcher.oelf --eboot $@ --paid 0x3800000000000011
+	$(FSELF) -in=$< -out=$(BUILD)/pkg/launcher.oelf --eboot $@ --paid 0x3800000000000011
 	rm -f $(BUILD)/pkg/launcher.oelf
 	cp sce_sys/icon0.png $(BUILD)/pkg/sce_sys/icon0.png
-	cp ../payload/ps4-gallery.bin $(BUILD)/pkg/ps4-gallery.bin
 	cp $(OO)/samples/hello_world/sce_sys/about/right.sprx $(BUILD)/pkg/sce_sys/about/right.sprx
 	cp $(OO)/samples/net_http/sce_module/libc.prx $(OO)/samples/net_http/sce_module/libSceFios2.prx $(BUILD)/pkg/sce_module/
 
@@ -83,7 +76,7 @@ $(BUILD)/pkg/sce_sys/param.sfo: Makefile
 $(OUT): $(BUILD)/pkg/eboot.bin $(BUILD)/pkg/sce_sys/param.sfo
 	@mkdir -p ../payload
 	cd $(BUILD)/pkg && $(CREATOR) -out pkg.gp4 --content-id=$(CONTENT_ID) \
-		--files "eboot.bin ps4-gallery.bin sce_sys/param.sfo sce_sys/icon0.png sce_sys/about/right.sprx sce_module/libc.prx sce_module/libSceFios2.prx"
+		--files "eboot.bin sce_sys/param.sfo sce_sys/icon0.png sce_sys/about/right.sprx sce_module/libc.prx sce_module/libSceFios2.prx"
 	cd $(BUILD)/pkg && $(PKGTOOL) pkg_build pkg.gp4 .
 	mv $(BUILD)/pkg/$(CONTENT_ID).pkg $@
 	@echo "Built $@"

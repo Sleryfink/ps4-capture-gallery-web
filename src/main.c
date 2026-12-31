@@ -6,6 +6,10 @@
  * it under the terms of the GNU General Public License as published by
  * the Free Software Foundation, version 3. See the LICENSE file.
  *
+ * LEGACY BUILD (SDK PIE ELF, `make ps4`): kept for older firmware and
+ * host tests; the supported console payload is the freestanding .bin
+ * in src/bin_main.c (`make bin`), which also launches on firmware 14.02.
+ *
  * One PIE ELF payload. Serves:
  *   GET  /                gallery page (embedded, see gallery_page.h)
  *   GET  /api/list        JSON list of captures (photo + video + thumbnails)

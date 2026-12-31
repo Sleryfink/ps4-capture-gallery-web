@@ -2,7 +2,7 @@
 
 [← Back to README](../README.md)
 
-A single custom PIE ELF payload runs in the background while you play and serves the gallery directly from the console. A phone or computer browser is all it takes to watch — a computer is not needed for the gallery to run.
+A single freestanding flat `.bin` payload runs in the background while you play and serves the gallery directly from the console. It targets every GoldHEN firmware with the BinLoader/PayLoader and is specifically tested on **14.02** (the older SDK PIE ELF build no longer launches there, so it is kept only as a legacy variant for older firmware and host tests). A phone or computer browser is all it takes to watch — a computer is not needed for the gallery to run.
 
 ```text
 Phone / computer
@@ -10,7 +10,7 @@ Phone / computer
         │ HTTP :8880
         ▼
 ┌─────────────────────────────────────────────┐
-│ ps4-gallery.elf (single PIE ELF payload)    │
+│ ps4-gallery.bin (single freestanding payload)│
 │                                             │
 │  GET  /          gallery page               │
 │  GET  /api/list  JSON list of captures      │
@@ -25,7 +25,7 @@ Phone / computer
        /user/av_contents/thumbnails/.../
 ```
 
-At build time, `webroot/index.html` becomes `src/gallery_page.h` and is embedded into the ELF. On the console it is served from memory; no separate web server is needed.
+At build time, `webroot/index.html` becomes `src/gallery_page.h` and is embedded into the `.bin`. On the console it is served from memory; no separate web server is needed. The image is built freestanding (`src/bin_main.c`, `ldscripts/gallery.ld`): a custom `_start` first in one RIP-relative RWX section, raw kernel syscalls, no crt1, libc or dynamic loader — which is what lets it launch through GoldHEN's BinLoader on firmware 14.02.
 
 ## How the server works
 
@@ -64,7 +64,7 @@ The server is deliberately narrow:
 
 - Only four prefixes inside `/user/av_contents/` are reachable;
 - Only `GET` and `HEAD` are supported;
-- Write methods do not exist;
+- Write methods do not exist; the payload never modifies captures — its only writes are its own log and stop sentinel under `/data/ps4-gallery/`;
 - `..`, backslashes, and paths outside the whitelist receive `403`;
 - Files outside the whitelist stay unreachable even through a direct `/media` request;
 - There is no authentication, so use the gallery **only on a trusted home LAN** and never forward port `8880` to the outside.
@@ -77,7 +77,7 @@ The title comes from the `.dat` sidecar stored next to each capture rather than 
 
 ### Startup notification
 
-After a successful `listen()`, the payload sends a system notification to the console screen:
+After a successful `listen()`, the payload sends a system notification to the console screen. A flat image cannot link SPRX symbols, so it resolves `sceKernelSendNotificationRequest` by name via the dynlib dlsym syscall (591) — the same mechanism BTAudio4 uses:
 
 ```text
 Gallery started: http://<CONSOLE_IP>:8880/
@@ -87,11 +87,11 @@ The IP is picked with a UDP socket `connect()` to an external address: this sele
 
 ### A second launch replaces the first
 
-At startup, a new process contacts the already running copy on `127.0.0.1:8880`, sends `GET /stop`, and checks for a `200` response containing `stopping`. This is how the gallery tells its own copy apart from a foreign program on the same port and leaves that program untouched. Once confirmed, the old process exits its accept loop and releases the port, and the new process takes it over. Waiting for connections uses `select()` polling, because `shutdown()` on a listening socket does not reliably wake a blocked `accept()` on every platform.
+At startup, a new process contacts the already running copy on `127.0.0.1:8880`, sends `GET /stop`, and checks for a `200` response containing `stopping`. This is how the gallery tells its own copy apart from a foreign program on the same port and leaves that program untouched. Once confirmed, the new instance creates the stop sentinel file `/data/ps4-gallery/stop` itself (the forked `/stop` handler's filesystem writes may land in a private sandbox view the parent never sees, so the file the parent reliably polls is written by the process that CAN write — proven by `payload.log`), and the old process exits its accept loop and releases the port. The accept loop waits with `poll()` and a 250 ms timeout, re-checking the sentinel every iteration, because `shutdown()` on a listening socket does not reliably wake a blocked `poll()`/`accept()` on this kernel. The legacy ELF build instead used `select()` polling.
 
 ### Resilience to aborted browser requests
 
-Browsers routinely abort media requests when the list re-renders or the viewer closes. The first unhandled `send()` into a dead socket raised `SIGPIPE` and killed the whole payload process, so the signal is ignored and the number of concurrent handlers is capped with a semaphore.
+Browsers routinely abort media requests when the list re-renders or the viewer closes. The first unhandled `send()` into a dead socket raised `SIGPIPE` and killed the whole payload process, so the `.bin` blocks `SIGPIPE` process-wide with `sigprocmask` (the legacy ELF build ignores the signal and caps concurrent handlers with a semaphore; the `.bin` serves each client from a forked child instead).
 
 ### Shared GoldHEN payload process
 

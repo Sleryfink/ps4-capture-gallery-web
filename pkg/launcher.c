@@ -6,22 +6,21 @@
  * On launch this app checks the newest bin-v* GitHub release and
  * brings /data/payloads/ps4-gallery.bin up to date:
  *   - missing payload, or installed SHA-256 different from the newest
- *     known build: install that build, verify SHA-256, atomically
- *     replace it, stop a running gallery (HTTP /stop + stop sentinel
- *     file) and start the new build through BinLoader loopback
+ *     GitHub release: download ps4-gallery.bin, verify SHA-256,
+ *     atomically replace it, stop a running gallery (HTTP /stop +
+ *     stop sentinel file) and start the new build through BinLoader
+ *     loopback (best effort)
  *   - up to date but not running: also start it (one BinLoader send)
- * "Newest known build" is the GitHub release when online; offline it
- * is the copy built into this PKG (/app0/ps4-gallery.bin, see
- * pkg/Makefile), so the first Install never needs internet.
  *   - menu chain (two word buttons per dialog; the firmware follows
  *     the system button assignment via ATTRIBUTE=0x20):
  *     missing/outdated -> Install|Update / Exit; up to date -> OK / Delete;
- *     Delete -> Cancel / Delete; no target build -> Retry / Delete
+ *     Delete -> Cancel / Delete; offline -> Retry / Delete
  *
  * Release check uses the GitHub API asset URLs first (small redirect
  * headers) and falls back to the direct download URL for the found tag.
- * Up-to-date == installed hash equals the target build's hash
- * (SHA256SUMS.txt online, built-in copy's hash offline).
+ * Up-to-date == installed hash equals the hash in SHA256SUMS.txt.
+ * The payload is always fetched from GitHub; this PKG deliberately
+ * contains no installable offline copy.
  * Delete stops the gallery (HTTP /stop + stop sentinel) and unlinks the .bin;
  * this app itself stays installed. Every step is logged to
  * /data/ps4-gallery/launcher.log and failures are shown in dialog text.
@@ -48,7 +47,7 @@
 #include <orbis/SystemService.h>
 
 #ifndef APP_VERSION
-#define APP_VERSION "2.7.0"
+#define APP_VERSION "2.8.0"
 #endif
 
 #define REPO_URL     "https://github.com/Sleryfink/ps4-capture-gallery-web"
@@ -69,7 +68,6 @@
 #define TMP_ELF       DATA_DIR "/ps4-gallery.bin.tmp"
 #define PAYLOAD_PATH  "/data/payloads/" ELF_NAME
 #define STOP_PATH     DATA_DIR "/stop"
-#define EMBEDDED_PATH "/app0/" ELF_NAME
 #define AUTORUN_INI   "/data/GoldHEN/payloads.ini"
 #define AUTORUN_LINE  "/user/data/payloads/" ELF_NAME " = 1"
 #define VERSION_TAG   "PS4_GALLERY_VERSION="
@@ -275,7 +273,7 @@ static int sha256_file_hex(const char *path, char out[65]) {
     return 1;
 }
 
-/* Expected hash for ps4-gallery.elf from SHA256SUMS.txt content. */
+/* Expected hash for ps4-gallery.bin from SHA256SUMS.txt content. */
 static int parse_expected_hash(char *sums, char out[65]) {
     char *save = NULL;
     for (char *line = strtok_r(sums, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
@@ -965,30 +963,10 @@ static int remove_gallery_autorun(void) {
     return ok;
 }
 
-/* ------------------------------------------------------- built-in copy */
-
-/* Payload copy shipped inside this PKG (pkg/Makefile puts the .bin at
- * the package root, i.e. /app0). It is the offline fallback target:
- * when GitHub is unreachable, Install installs this build instead of
- * giving up, so a fresh PKG works with no internet at all. */
-static char g_embedded_hash[65] = "";
-static char g_embedded_ver[64] = "";
-static int g_embedded_ok = 0;
-
-static void probe_embedded(void) {
-    g_embedded_ok = 0;
-    if (!file_exists(EMBEDDED_PATH)) return;
-    if (!sha256_file_hex(EMBEDDED_PATH, g_embedded_hash)) return;
-    payload_version_of(EMBEDDED_PATH, g_embedded_ver, sizeof g_embedded_ver);
-    g_embedded_ok = 1;
-    logf_("embedded payload: version=%s sha256=%.12s", g_embedded_ver, g_embedded_hash);
-}
-
 /* ---------------------------------------------------------------- actions */
 
-/* Verify + install the payload file at `src` (the downloaded temp
- * file, or the built-in copy in /app0) and start it. Returns 1 on
- * success. Failures are shown to the user. */
+/* Verify + install the downloaded payload file at `src` and start
+ * it. Returns 1 on success. Failures are shown to the user. */
 static int install_payload_file(const char *src, const char *expected) {
     char actual[65] = "";
     if (!sha256_file_hex(src, actual) || strcmp(actual, expected) != 0) {
@@ -1046,13 +1024,6 @@ static int install_known_hash(const char *expected) {
     int ok = install_payload_file(TMP_ELF, expected);
     unlink(TMP_ELF);
     return ok;
-}
-
-/* Offline path: install the copy built into this PKG. */
-static int install_embedded(void) {
-    if (!g_embedded_ok) return 0;
-    logf_("installing built-in payload (version=%s)", g_embedded_ver);
-    return install_payload_file(EMBEDDED_PATH, g_embedded_hash);
 }
 
 /* Delete the payload after confirmation; report only the result. */
@@ -1122,8 +1093,6 @@ int main(void) {
     int32_t irc = sceCommonDialogInitialize();
     logf_("dialog init: load_msg=0x%08x load_internal_cdlg=0x%08x common_init=0x%08x",
           (unsigned)lrc1, (unsigned)lrc2, (unsigned)irc);
-    probe_embedded();
-
     for (;;) {
         int has_payload = file_exists(PAYLOAD_PATH);
         char local_ver[64] = "", local_hash[65] = "";
@@ -1138,53 +1107,34 @@ int main(void) {
         char remote_ver[64] = "", expected[65] = "";
         fetch_release_info(remote_ver, sizeof remote_ver);
         int checked = fetch_expected_hash(expected);
-        /* Target build: the GitHub release when online, otherwise the
-         * copy built into this PKG — Install then works fully offline. */
-        char target_hash[65] = "";
-        int have_target = 0;
-        if (checked && expected[0]) {
-            snprintf(target_hash, sizeof target_hash, "%s", expected);
-            have_target = 1;
-        } else if (g_embedded_ok) {
-            snprintf(target_hash, sizeof target_hash, "%s", g_embedded_hash);
-            snprintf(remote_ver, sizeof remote_ver, "%s", g_embedded_ver);
-            have_target = 1;
-        }
-        const char *remote_label = checked ? "Latest release on GitHub" : "Built-in copy";
         version_label(remote_str, sizeof remote_str, remote_ver, "unknown (offline?)");
-        int up_to_date = has_payload && have_target && local_hash[0] && !strcmp(local_hash, target_hash);
+        int up_to_date = has_payload && checked && local_hash[0] && !strcmp(local_hash, expected);
         /* A hand-installed payload may predate the version tag; when its
          * hash matches the release it IS that version — say so. */
         if (up_to_date && remote_ver[0])
             version_label(inst_str, sizeof inst_str, remote_ver, inst_str);
-        logf_("state: has=%d version=%s sha256=%.12s remote=%s checked=%d embedded=%d up_to_date=%d",
-              has_payload, local_ver, local_hash, remote_ver, checked, g_embedded_ok, up_to_date);
+        logf_("state: has=%d version=%s sha256=%.12s remote=%s checked=%d up_to_date=%d",
+              has_payload, local_ver, local_hash, remote_ver, checked, up_to_date);
 
-        if (have_target && !up_to_date) {
+        if (checked && !up_to_date) {
             /* Missing or outdated: Install/Update / Exit. */
             char text[1200];
             snprintf(text, sizeof text,
                      "PS4 Capture Gallery Web\n\n"
                      "Installed: %s\n"
-                     "%s: %s\n\n"
+                     "Latest release on GitHub: %s\n\n"
                      "%s",
-                     inst_str, remote_label, remote_str,
-                     has_payload ? "A newer build is available (installed copy differs)."
+                     inst_str, remote_str,
+                     has_payload ? "A newer release is available."
                                  : "No gallery payload is installed yet.");
             text[sizeof text - 1] = 0;
             int canceled = 0;
             int b = ask_menu(text, has_payload ? "Update" : "Install", "Exit", &canceled);
             if (b < 0) continue; /* unreadable answer: show the menu again */
             if (b == ORBIS_MSG_DIALOG_BUTTON_ID_BUTTON1) {
-                if (checked) {
-                    logf_("%s confirmed, downloading payload",
-                          has_payload ? "update" : "install");
-                    install_known_hash(expected);
-                } else {
-                    logf_("%s confirmed, installing built-in payload",
-                          has_payload ? "update" : "install");
-                    install_embedded();
-                }
+                logf_("%s confirmed, downloading payload",
+                      has_payload ? "update" : "install");
+                install_known_hash(expected);
             }
             logf_("install/update branch done (answer=%d canceled=%d), exit", b, canceled);
             app_exit();
@@ -1206,10 +1156,10 @@ int main(void) {
             snprintf(text, sizeof text,
                      "PS4 Capture Gallery Web\n\n"
                      "Installed: %s\n"
-                     "%s: %s\n\n"
+                     "Latest release on GitHub: %s\n\n"
                      "You are up to date.\nStatus: %s\n"
                      "Gallery: %s (from a phone or computer on the same network)",
-                     inst_str, remote_label, remote_str,
+                     inst_str, remote_str,
                      gallery_running() ? "running"
                                        : "not running — reopen this app after a fresh jailbreak",
                      gurl);
@@ -1225,16 +1175,16 @@ int main(void) {
             app_exit();
         }
 
-        /* No target build at all (GitHub unreachable AND the built-in
-         * copy missing/corrupt — should never happen): Retry / Delete. */
-        logf_("no target build available");
+        /* Could not reach GitHub / no hash: Retry / Delete. */
+        logf_("release check unavailable");
         {
             char text[1200];
             snprintf(text, sizeof text,
                      "PS4 Capture Gallery Web\n\n"
-                     "Installed: %s\n\n"
-                     "Could not check for updates and no built-in copy was found.",
-                     inst_str);
+                     "Installed: %s\n"
+                     "Latest release on GitHub: %s\n\n"
+                     "Could not check the latest release (offline?).",
+                     inst_str, remote_str);
             text[sizeof text - 1] = 0;
             int canceled = 0;
             int b = ask_menu(text, "Retry", "Delete", &canceled);

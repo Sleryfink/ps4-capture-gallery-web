@@ -2,7 +2,7 @@
 
 [← Back to README](../README.md)
 
-The current payload, `ps4-gallery.elf`, is published as GitHub Release assets together with `SHA256SUMS.txt` — the binary is not tracked in git, and this repository holds sources only. The guide below covers rebuilding from source and publishing a new release.
+The current payload, `ps4-gallery.bin`, is published as GitHub Release assets together with `SHA256SUMS.txt` — the binary is not tracked in git, and this repository holds sources only. The `.bin` is a freestanding flat image (custom `_start`, raw syscalls, no crt1/libc): it targets every GoldHEN firmware with the BinLoader/PayLoader and is specifically tested on **14.02**, where the older SDK PIE ELF build (`elf-v*` releases, firmware below 14.02 only) no longer launches. The guide below covers rebuilding from source and publishing a new release.
 
 ## Build with the helper script
 
@@ -13,51 +13,52 @@ python3 tools/build.py
 python3 tools/install.py <PS4_IP> --local
 ```
 
-`tools/build.py` downloads the SDK into `.sdk/` first when it is missing, then runs the same `make sdk` / `make ps4` targets documented below. Building and installing stay separate: plain `tools/install.py <PS4_IP>` installs the newest `elf-v*` GitHub release, and `--local` installs the ELF produced by the builder.
+`tools/build.py` runs `make bin` — no SDK download is needed for the `.bin`. Building and installing stay separate: plain `tools/install.py <PS4_IP>` installs the newest `bin-v*` GitHub release, and `--local` installs the `.bin` produced by the builder. (`python3 tools/build.py --elf` still builds the legacy SDK ELF via `make sdk` / `make ps4` for older firmware and host tests.)
 
 ## macOS
 
 ```bash
 brew install llvm@21 lld xxd ffmpeg
-make sdk
 make page
-make ps4
+make bin
 ```
 
 ## Linux
 
 ```bash
 sudo apt install build-essential clang lld xxd ffmpeg curl unzip python3
-make sdk
 make page
-make ps4
+make bin
 ```
 
-If `llvm-config` is not found automatically, point to it explicitly:
+The `.bin` build uses `BIN_CC`/`BIN_LD`/`BIN_OBJCOPY` (clang / ld.lld / llvm-objcopy); override them if your LLVM is elsewhere:
 
 ```bash
-LLVM_CONFIG=/usr/bin/llvm-config-18 make ps4
+make bin BIN_CC=clang BIN_LD=ld.lld BIN_OBJCOPY=llvm-objcopy
 ```
 
-`make sdk` downloads the `ps4-payload-dev` SDK v0.9 into a local `.sdk/` folder; it is not part of git.
+`make sdk` is only needed for the legacy ELF build (`make ps4`): it downloads the `ps4-payload-dev` SDK v0.9 into a local `.sdk/` folder; it is not part of git.
 
 ## Makefile targets
 
 | Command | Result |
 |---|---|
-| `make sdk` | Download the SDK into `.sdk/` |
+| `make bin` | Main payload `payload/ps4-gallery.bin` on port `8880` |
+| `make bin-test PORT_TEST=7780` | Test `.bin` on a separate port |
 | `make page` | Generate `src/gallery_page.h` from `webroot/index.html` |
-| `make ps4` | Main payload `payload/ps4-gallery.elf` on port `8880` |
-| `make ps4-test PORT_TEST=7780` | Test payload on a separate port |
-| `make release` | Build the payload and `SHA256SUMS.txt` for a GitHub Release |
-| `make host` | Desktop test build on port `18880` |
+| `make release` | Build the `.bin` payload and `SHA256SUMS.txt` for a GitHub Release |
+| `make sdk` | Download the SDK into `.sdk/` (legacy ELF build only) |
+| `make ps4` | Legacy SDK ELF payload `payload/ps4-gallery.elf` (older firmware / host tests) |
+| `make ps4-test PORT_TEST=7780` | Legacy ELF test payload on a separate port |
+| `make host` | Desktop test build (legacy `src/main.c`) on port `18880` |
+| `make pkg` | Build the PKG installer app (`pkg/`) |
 | `make clean` | Remove test artifacts |
 
 Before testing a new build on the main console, run the test variant on a separate port first:
 
 ```bash
-rm -f payload/ps4-gallery-test.elf
-make ps4-test PORT_TEST=7780
+rm -f payload/ps4-gallery-test.bin
+make bin-test PORT_TEST=7780
 ```
 
 Then send it through BinLoader and check that the console stays up and does not reboot, and that the capture list is served correctly. Only after that, build and install the main version.
@@ -66,28 +67,28 @@ Then send it through BinLoader and check that the console stays up and does not 
 
 ## PKG installer app
 
-A small OpenOrbis home-screen app (`pkg/launcher.c`, Title ID `SLER00001`) packages into a `.pkg`. It manages the payload on-console: shows the installed version, checks the `elf` GitHub release, and offers Install/Update (download + SHA-256 verify + AutoRun + restart) or Delete. The current payload is only replaced after a successful checksum verification.
+A small OpenOrbis home-screen app (`pkg/launcher.c`, Title ID `SLER00001`) packages into a `.pkg`. It manages the payload on-console: shows the installed version, checks the newest `bin-v*` GitHub release, and offers Install/Update (download + SHA-256 verify + AutoRun + restart) or Delete. The payload always comes from GitHub — the PKG contains no installable copy. The current payload is only replaced after a successful checksum verification.
 
 ```bash
 make pkg        # needs the OpenOrbis toolchain v0.5.4 in .toolchains/oo (gitignored)
 ```
 
-The tracked app icon (`pkg/sce_sys/icon0.png`, 512×512) is a simple placeholder; a custom icon can be swapped in locally before building (see `.gitignore`). Runtime modules (`right.sprx`, `libc.prx`, `libSceFios2.prx`) are copied from the toolchain at build time, so only `pkg/Makefile`, `pkg/launcher.c`, and the icon are tracked. Release the built `payload/SLER00001-ps4-gallery-web-installer.pkg` alongside the ELF and `SHA256SUMS.txt`.
+The tracked app icon (`pkg/sce_sys/icon0.png`, 512×512) is a simple placeholder; a custom icon can be swapped in locally before building (see `.gitignore`). Runtime modules (`right.sprx`, `libc.prx`, `libSceFios2.prx`) are copied from the toolchain at build time, so only `pkg/Makefile`, `pkg/launcher.c`, and the icon are tracked. Release the built `payload/SLER00001-ps4-gallery-web-installer.pkg` under `pkg-v*` tags, separately from the `.bin`.
 
 ## Publishing a release
 
 ```bash
-make release                                  # payload/ps4-gallery.elf + SHA256SUMS.txt
-make ps4-test PORT_TEST=7780                  # verify on the test port before publishing
-gh release create elf-vX.Y.Z payload/ps4-gallery.elf SHA256SUMS.txt --title "[ELF] vX.Y.Z" --notes "..."
+make release                                  # payload/ps4-gallery.bin + SHA256SUMS.txt
+make bin-test PORT_TEST=7780                  # verify on the test port before publishing
+gh release create bin-vX.Y.Z payload/ps4-gallery.bin SHA256SUMS.txt --title "[BIN] vX.Y.Z" --notes "..."
 gh release create pkg-vX.Y.Z payload/SLER00001-ps4-gallery-web-installer.pkg --title "[PKG] vX.Y.Z Installer" --notes "..."
 ```
 
-After publishing, `tools/install.py <PS4_IP>` finds the newest `elf-v*` release via the GitHub API and downloads from `releases/download/<tag>`, verifying the SHA-256 against `SHA256SUMS.txt`. Use `--local` only when installing an ELF built from this checkout with `tools/build.py`. The installer app (`pkg/launcher.c`) does the same prefix search on-console; `pkg-v*` releases hold only the installer PKG itself.
+After publishing, `tools/install.py <PS4_IP>` finds the newest `bin-v*` release via the GitHub API and downloads from `releases/download/<tag>`, verifying the SHA-256 against `SHA256SUMS.txt`. Use `--local` only when installing a `.bin` built from this checkout with `tools/build.py`. The installer app (`pkg/launcher.c`) does the same prefix search on-console; `pkg-v*` releases hold only the installer PKG itself, and `elf-v*` releases are legacy (firmware below 14.02).
 
 ## Host test without a console
 
-The Makefile can also build the same server for macOS/Linux:
+The Makefile can also build the legacy server (`src/main.c`) for macOS/Linux:
 
 ```bash
 make host
