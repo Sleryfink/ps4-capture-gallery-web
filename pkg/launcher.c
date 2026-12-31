@@ -3,21 +3,26 @@
  *
  * SPDX-License-Identifier: GPL-3.0-only
  *
- * On launch this app checks the newest elf-v* GitHub release and
- * brings /data/payloads/ps4-gallery.elf up to date:
- *   - missing payload, or installed SHA-256 different from the release:
- *     download ps4-gallery.elf, verify SHA-256, atomically replace it,
- *     ensure the GoldHEN AutoRun line, restart a running gallery via
- *     /stop + BinLoader loopback (best effort)
+ * On launch this app checks the newest bin-v* GitHub release and
+ * brings /data/payloads/ps4-gallery.bin up to date:
+ *   - missing payload, or installed SHA-256 different from the newest
+ *     known build: install that build, verify SHA-256, atomically
+ *     replace it, stop a running gallery (HTTP /stop + stop sentinel
+ *     file) and start the new build through BinLoader loopback
+ *   - up to date but not running: also start it (one BinLoader send)
+ * "Newest known build" is the GitHub release when online; offline it
+ * is the copy built into this PKG (/app0/ps4-gallery.bin, see
+ * pkg/Makefile), so the first Install never needs internet.
  *   - menu chain (two word buttons per dialog; the firmware follows
  *     the system button assignment via ATTRIBUTE=0x20):
  *     missing/outdated -> Install|Update / Exit; up to date -> OK / Delete;
- *     Delete -> Cancel / Delete; offline -> Retry / Delete
+ *     Delete -> Cancel / Delete; no target build -> Retry / Delete
  *
  * Release check uses the GitHub API asset URLs first (small redirect
  * headers) and falls back to the direct download URL for the found tag.
- * Up-to-date == installed hash equals the hash in SHA256SUMS.txt.
- * Delete stops the gallery, drops the AutoRun line and unlinks the ELF;
+ * Up-to-date == installed hash equals the target build's hash
+ * (SHA256SUMS.txt online, built-in copy's hash offline).
+ * Delete stops the gallery (HTTP /stop + stop sentinel) and unlinks the .bin;
  * this app itself stays installed. Every step is logged to
  * /data/ps4-gallery/launcher.log and failures are shown in dialog text.
  */
@@ -43,25 +48,28 @@
 #include <orbis/SystemService.h>
 
 #ifndef APP_VERSION
-#define APP_VERSION "2.5.0"
+#define APP_VERSION "2.7.0"
 #endif
 
 #define REPO_URL     "https://github.com/Sleryfink/ps4-capture-gallery-web"
-/* Payload releases are tagged elf-vX.Y.Z (the installer PKG lives under
- * pkg-vX.Y.Z). The app lists releases and picks the newest elf-* one,
+/* Payload releases are tagged bin-vX.Y.Z (the installer PKG lives under
+ * pkg-vX.Y.Z). The app lists releases and picks the newest bin-* one,
  * so a PKG release can never be mistaken for the payload release and
- * old elf releases stay available. There is no bare "elf" tag anymore:
- * fallbacks build the download URL from the tag that was actually
- * found (g_elf_tag), never from a fixed tag. */
+ * old bin releases stay available. Fallbacks build the download URL
+ * from the tag that was actually found (g_elf_tag), never a fixed tag.
+ * (Payload was an SDK PIE ELF before v1.1.0; that build no longer
+ * launches through BinLoader on firmware 14.02, hence the .bin.) */
 #define API_LIST_URL "https://api.github.com/repos/Sleryfink/ps4-capture-gallery-web/releases?per_page=100"
 #define DOWNLOAD_URL_FMT REPO_URL "/releases/download/%s"
-#define ELF_NAME     "ps4-gallery.elf"
+#define ELF_NAME     "ps4-gallery.bin"
 #define SUMS_NAME    "SHA256SUMS.txt"
 
 #define DATA_DIR      "/data/ps4-gallery"
 #define LOG_PATH      DATA_DIR "/launcher.log"
-#define TMP_ELF       DATA_DIR "/ps4-gallery.elf.tmp"
+#define TMP_ELF       DATA_DIR "/ps4-gallery.bin.tmp"
 #define PAYLOAD_PATH  "/data/payloads/" ELF_NAME
+#define STOP_PATH     DATA_DIR "/stop"
+#define EMBEDDED_PATH "/app0/" ELF_NAME
 #define AUTORUN_INI   "/data/GoldHEN/payloads.ini"
 #define AUTORUN_LINE  "/user/data/payloads/" ELF_NAME " = 1"
 #define VERSION_TAG   "PS4_GALLERY_VERSION="
@@ -137,7 +145,7 @@ static int write_file_atomic(const char *path, const void *data, size_t len) {
     return ok;
 }
 
-/* Version tag inside the payload ELF ("PS4_GALLERY_VERSION=1.2.3"), for
+/* Version tag inside the payload .bin ("PS4_GALLERY_VERSION=1.2.3"), for
  * display only. Returns 1 when a non-empty tag was found. Payloads built
  * before the tag existed simply yield "" — update detection uses hashes. */
 static int payload_version_of(const char *path, char *out, size_t n) {
@@ -475,7 +483,7 @@ static int download_mem_api(const char *url, char **out) {
 /* API asset URLs from the release JSON; empty when unavailable. */
 static char g_api_elf_url[2048] = "";
 static char g_api_sums_url[2048] = "";
-/* Full tag of the release chosen from the list, e.g. "elf-v1.0.0";
+/* Full tag of the release chosen from the list, e.g. "bin-v1.1.0";
  * used only to build direct download fallback URLs. */
 static char g_elf_tag[128] = "";
 
@@ -523,8 +531,8 @@ static int find_asset_url(const char *json, const char *asset_name, char *out, s
 }
 
 /* Parse one release JSON object (NUL-terminated copy): display version
- * from its title ("[ELF] v1.0.0" -> "1.0.0", falling back to the tag),
- * plus the ELF/sums asset URLs. Returns 1 when an elf asset was found. */
+ * from its title ("[BIN] v1.1.0" -> "1.1.0", falling back to the tag),
+ * plus the .bin/sums asset URLs. Returns 1 when a bin asset was found. */
 static int parse_release_block(char *block, char *tag, size_t cap) {
     char rawtag[128] = "";
     tag[0] = 0;
@@ -535,12 +543,12 @@ static int parse_release_block(char *block, char *tag, size_t cap) {
         snprintf(tag, cap, "%s", rawtag[0] == 'v' ? rawtag + 1 : rawtag);
         snprintf(g_elf_tag, sizeof g_elf_tag, "%s", rawtag);
     }
-    /* Display the numeric version from the title; the tag ("elf-v1.0.0")
+    /* Display the numeric version from the title; the tag ("bin-v1.1.0")
      * only routes the download. Only a numeric-looking title wins. */
     char rawname[128] = "";
     if (json_value_string(block, "name", rawname, sizeof rawname)) {
         const char *n = rawname;
-        if (n[0] == '[') { /* "[ELF] v1.0.0" -> skip the bracket prefix */
+        if (n[0] == '[') { /* "[BIN] v1.1.0" -> skip the bracket prefix */
             const char *cl = strchr(n, ']');
             if (cl) { n = cl + 1; while (*n == ' ') n++; }
         }
@@ -552,9 +560,9 @@ static int parse_release_block(char *block, char *tag, size_t cap) {
     return g_api_elf_url[0] != 0;
 }
 
-/* Parse "elf-v1.2.3" at p (just past the opening quote) into v[3]. */
+/* Parse "bin-v1.2.3" at p (just past the opening quote) into v[3]. */
 static int parse_elf_tag_version(const char *p, int v[3]) {
-    if (strncmp(p, "elf-v", 5) != 0) return 0;
+    if (strncmp(p, "bin-v", 5) != 0) return 0;
     p += 5;
     for (int i = 0; i < 3; i++) {
         if (*p < '0' || *p > '9') return 0;
@@ -574,7 +582,7 @@ static void fetch_release_info(char *tag, size_t cap) {
     g_api_sums_url[0] = 0;
     g_elf_tag[0] = 0;
     /* The API lists releases by creation date, not by version: scan
-     * every elf-vX.Y.Z tag and keep the highest version. Each release
+     * every bin-vX.Y.Z tag and keep the highest version. Each release
      * object ends where the next "tag_name" begins; copy that slice
      * and parse it on its own. */
     char *list = NULL;
@@ -616,12 +624,12 @@ static void fetch_release_info(char *tag, size_t cap) {
         }
         free(list);
     }
-    /* No usable elf-* release from the list; leave tag empty and let
+    /* No usable bin-* release from the list; leave tag empty and let
      * the caller show the offline/Retry branch instead of guessing. */
-    logf_("no elf-* release found in list");
+    logf_("no bin-* release found in list");
 }
 
-/* Expected SHA-256 of the newest elf-v* ELF: API asset URL first,
+/* Expected SHA-256 of the newest bin-v* payload: API asset URL first,
  * direct download URL for the found tag as fallback. */
 static int fetch_expected_hash(char out[65]) {
     out[0] = 0;
@@ -645,11 +653,11 @@ static int fetch_expected_hash(char out[65]) {
     return found;
 }
 
-/* Download the newest elf-v* ELF to `path`: API asset URL first (small
+/* Download the newest bin-v* payload to `path`: API asset URL first (small
  * redirect headers), direct download URL for the found tag as fallback. */
 static int download_elf_file(const char *path) {
     if (g_api_elf_url[0] && download_file_api(g_api_elf_url, path)) return 1;
-    if (g_api_elf_url[0]) logf_("ELF via API asset failed, trying direct URL");
+    if (g_api_elf_url[0]) logf_("payload via API asset failed, trying direct URL");
     if (!g_elf_tag[0]) return 0;
     char *url = strfmt(DOWNLOAD_URL_FMT "/%s", g_elf_tag, ELF_NAME);
     int ok = url && download_file(url, path);
@@ -693,24 +701,43 @@ static void gallery_url(char *out, size_t cap) {
 
 /* ------------------------------------------------- gallery control sockets */
 
+static int gallery_running(void);
 static void gallery_stop(void) {
+    /* HTTP /stop first (best effort: its handler runs in a forked child
+     * of the payload, whose filesystem writes this app may never see),
+     * then the stop sentinel file — this app CAN write /data, and the
+     * payload's accept loop exits on sight of the file. That is the
+     * reliable half of the stop, mirroring BTAudio4's design. */
     int fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) return;
-    struct sockaddr_in sa;
-    memset(&sa, 0, sizeof sa);
-    sa.sin_family = AF_INET;
-    sa.sin_port = htons(GALLERY_PORT);
-    sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    struct timeval tv = { .tv_sec = 1, .tv_usec = 0 };
-    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-    if (connect(fd, (struct sockaddr *)&sa, sizeof sa) == 0) {
-        static const char req[] = "GET /stop HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
-        (void)send(fd, req, strlen(req), 0);
-        char buf[256];
-        (void)recv(fd, buf, sizeof buf, 0);
+    if (fd >= 0) {
+        struct sockaddr_in sa;
+        memset(&sa, 0, sizeof sa);
+        sa.sin_family = AF_INET;
+        sa.sin_port = htons(GALLERY_PORT);
+        sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        struct timeval tv = { .tv_sec = 1, .tv_usec = 0 };
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        if (connect(fd, (struct sockaddr *)&sa, sizeof sa) == 0) {
+            static const char req[] = "GET /stop HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+            (void)send(fd, req, strlen(req), 0);
+            char buf[256];
+            (void)recv(fd, buf, sizeof buf, 0);
+        }
+        close(fd);
     }
-    close(fd);
+    {
+        FILE *f = fopen(STOP_PATH, "wb");
+        if (f) {
+            fputs("stop\n", f);
+            fclose(f);
+            logf_("stop sentinel written");
+        } else {
+            logf_("stop sentinel write failed");
+        }
+    }
+    /* Give the accept loop (250 ms poll) a moment to notice. */
+    for (int i = 0; i < 10 && gallery_running(); i++) usleep(100 * 1000);
 }
 
 static int gallery_running(void) {
@@ -729,8 +756,9 @@ static int gallery_running(void) {
     return up;
 }
 
-/* Best-effort immediate start through GoldHEN's BinLoader on loopback;
- * AutoRun at the next jailbreak is the reliable path. */
+/* Immediate start through GoldHEN's BinLoader on loopback. BinLoader
+ * accepts one payload per jailbreak boot, so callers check
+ * gallery_running() first and only send when nothing is up. */
 static int payload_send_loopback(const char *path) {
     size_t len = 0;
     unsigned char *data = slurp(path, &len);
@@ -754,71 +782,6 @@ static int payload_send_loopback(const char *path) {
     close(fd);
     free(data);
     logf_("loopback payload send: %s", ok ? "ok" : "failed");
-    return ok;
-}
-
-/* ---------------------------------------------------------------- AutoRun */
-
-static int ensure_autorun(void) {
-    size_t len = 0;
-    char *ini = (char *)slurp(AUTORUN_INI, &len);
-    if (!ini) {
-        char *created = xstrdup("[AutoRun]\n" AUTORUN_LINE "\n");
-        int ok = created && write_file_atomic(AUTORUN_INI, created, strlen(created));
-        free(created);
-        return ok;
-    }
-    ini = realloc(ini, len + 1);
-    ini[len] = 0;
-    if (strstr(ini, AUTORUN_LINE)) { free(ini); return 1; }
-    char *out;
-    const char *sec = strstr(ini, "[AutoRun]");
-    if (sec) {
-        const char *eol = strchr(sec, '\n');
-        size_t at = eol ? (size_t)(eol - ini) + 1 : len;
-        out = strfmt("%.*s" AUTORUN_LINE "\n%s", (int)at, ini, ini + at);
-    } else {
-        out = strfmt("[AutoRun]\n" AUTORUN_LINE "\n%s", ini);
-    }
-    free(ini);
-    if (!out) return 0;
-    int ok = write_file_atomic(AUTORUN_INI, out, strlen(out));
-    free(out);
-    return ok;
-}
-
-static int segment_has(const char *seg, size_t n, const char *needle) {
-    size_t nl = strlen(needle);
-    if (nl > n) return 0;
-    for (size_t i = 0; i + nl <= n; i++)
-        if (!memcmp(seg + i, needle, nl)) return 1;
-    return 0;
-}
-
-/* Drop every line mentioning the payload ELF; other entries untouched. */
-static int remove_autorun_line(void) {
-    size_t len = 0;
-    char *ini = (char *)slurp(AUTORUN_INI, &len);
-    if (!ini) return 1;
-    char *out = malloc(len + 1);
-    if (!out) { free(ini); return 0; }
-    size_t o = 0, pos = 0;
-    int changed = 0;
-    while (pos < len) {
-        size_t eol = pos;
-        while (eol < len && ini[eol] != '\n') eol++;
-        size_t line_end = eol < len ? eol + 1 : eol;
-        if (segment_has(ini + pos, line_end - pos, ELF_NAME)) {
-            changed = 1;
-        } else {
-            memcpy(out + o, ini + pos, line_end - pos);
-            o += line_end - pos;
-        }
-        pos = line_end;
-    }
-    free(ini);
-    int ok = !changed || write_file_atomic(AUTORUN_INI, out, o);
-    free(out);
     return ok;
 }
 
@@ -926,38 +889,124 @@ static int ask_menu(const char *text, const char *msg1, const char *msg2, int *c
     return (int)res.buttonId;
 }
 
+/* --------------------------------------------------------------- AutoRun */
+
+/* GoldHEN's AutoRun (2.4b18.10+): a "<payload path> = 1" line under
+ * [AutoRun] in payloads.ini makes GoldHEN launch the payload from
+ * /data/payloads every time it loads (every jailbreak). The .bin
+ * format is accepted just like the old .elf (OneFamily ships this
+ * way) — so after Install the gallery comes back on its own. */
+static int segment_has(const char *seg, size_t n, const char *needle) {
+    size_t nl = strlen(needle);
+    if (nl > n) return 0;
+    for (size_t i = 0; i + nl <= n; i++)
+        if (!memcmp(seg + i, needle, nl)) return 1;
+    return 0;
+}
+
+static int ensure_autorun(void) {
+    size_t len = 0;
+    char *ini = (char *)slurp(AUTORUN_INI, &len);
+    if (!ini) {
+        char *created = xstrdup("[AutoRun]\n" AUTORUN_LINE "\n");
+        int ok = created && write_file_atomic(AUTORUN_INI, created, strlen(created));
+        free(created);
+        logf_("autorun: created ini ok=%d", ok);
+        return ok;
+    }
+    ini = realloc(ini, len + 1);
+    if (!ini) return 0;
+    ini[len] = 0;
+    if (strstr(ini, AUTORUN_LINE)) { free(ini); return 1; }
+    char *out;
+    const char *sec = strstr(ini, "[AutoRun]");
+    if (sec) {
+        const char *eol = strchr(sec, '\n');
+        size_t at = eol ? (size_t)(eol - ini) + 1 : len;
+        out = strfmt("%.*s" AUTORUN_LINE "\n%s", (int)at, ini, ini + at);
+    } else {
+        out = strfmt("[AutoRun]\n" AUTORUN_LINE "\n%s", ini);
+    }
+    free(ini);
+    if (!out) return 0;
+    int ok = write_file_atomic(AUTORUN_INI, out, strlen(out));
+    free(out);
+    logf_("autorun: ini updated ok=%d", ok);
+    return ok;
+}
+
+/* Drop every AutoRun line for this gallery (the current .bin name and
+ * the pre-1.1.0 .elf name left by the old installer); others untouched. */
+static int remove_gallery_autorun(void) {
+    size_t len = 0;
+    char *ini = (char *)slurp(AUTORUN_INI, &len);
+    if (!ini) return 1;
+    char *out = malloc(len + 1);
+    if (!out) { free(ini); return 0; }
+    size_t o = 0, pos = 0;
+    int changed = 0;
+    while (pos < len) {
+        size_t eol = pos;
+        while (eol < len && ini[eol] != '\n') eol++;
+        size_t line_end = eol < len ? eol + 1 : eol;
+        if (segment_has(ini + pos, line_end - pos, ELF_NAME) ||
+            segment_has(ini + pos, line_end - pos, "ps4-gallery.elf")) {
+            changed = 1;
+        } else {
+            memcpy(out + o, ini + pos, line_end - pos);
+            o += line_end - pos;
+        }
+        pos = line_end;
+    }
+    free(ini);
+    int ok = !changed || write_file_atomic(AUTORUN_INI, out, o);
+    free(out);
+    logf_("autorun: removed ok=%d", ok);
+    return ok;
+}
+
+/* ------------------------------------------------------- built-in copy */
+
+/* Payload copy shipped inside this PKG (pkg/Makefile puts the .bin at
+ * the package root, i.e. /app0). It is the offline fallback target:
+ * when GitHub is unreachable, Install installs this build instead of
+ * giving up, so a fresh PKG works with no internet at all. */
+static char g_embedded_hash[65] = "";
+static char g_embedded_ver[64] = "";
+static int g_embedded_ok = 0;
+
+static void probe_embedded(void) {
+    g_embedded_ok = 0;
+    if (!file_exists(EMBEDDED_PATH)) return;
+    if (!sha256_file_hex(EMBEDDED_PATH, g_embedded_hash)) return;
+    payload_version_of(EMBEDDED_PATH, g_embedded_ver, sizeof g_embedded_ver);
+    g_embedded_ok = 1;
+    logf_("embedded payload: version=%s sha256=%.12s", g_embedded_ver, g_embedded_hash);
+}
+
 /* ---------------------------------------------------------------- actions */
 
-/* Download + verify + install the newest elf-v* ELF, given its hash.
- * Returns 1 on success. Failures are shown to the user. */
-static int install_known_hash(const char *expected) {
-    int ok = download_elf_file(TMP_ELF);
-    if (!ok) {
-        show_message("Download failed.\n\n"
-                     "Could not download ps4-gallery.elf from GitHub.\n"
-                     "Check the internet connection and try again.\n\n"
-                     "Details: /data/ps4-gallery/launcher.log");
-        return 0;
-    }
+/* Verify + install the payload file at `src` (the downloaded temp
+ * file, or the built-in copy in /app0) and start it. Returns 1 on
+ * success. Failures are shown to the user. */
+static int install_payload_file(const char *src, const char *expected) {
     char actual[65] = "";
-    if (!sha256_file_hex(TMP_ELF, actual) || strcmp(actual, expected) != 0) {
-        logf_("checksum mismatch: expected %s got %s", expected, actual);
-        unlink(TMP_ELF);
-        show_message("Checksum mismatch — the download is corrupt or was altered.\n\nNothing was installed.");
+    if (!sha256_file_hex(src, actual) || strcmp(actual, expected) != 0) {
+        logf_("checksum mismatch (%s): expected %s got %s", src, expected, actual);
+        show_message("Checksum mismatch — the payload file is corrupt or was altered.\n\nNothing was installed.");
         return 0;
     }
     logf_("checksum ok (%s...)", expected);
     size_t len = 0;
-    unsigned char *data = slurp(TMP_ELF, &len);
+    unsigned char *data = slurp(src, &len);
     if (!data || !write_file_atomic(PAYLOAD_PATH, data, len)) {
         free(data);
         show_message("Could not write the payload to /data/payloads.\n\nNothing was changed.");
         return 0;
     }
     free(data);
-    unlink(TMP_ELF);
-    int ok_ini = ensure_autorun();
-    logf_("install: payload written, autorun=%d", ok_ini);
+    int ok_auto = ensure_autorun();
+    logf_("install: payload written, autorun=%d", ok_auto);
 
     char ver[64] = "";
     payload_version_of(PAYLOAD_PATH, ver, sizeof ver);
@@ -976,25 +1025,44 @@ static int install_known_hash(const char *expected) {
     snprintf(text, sizeof text,
              "Installed%s.\n\n"
              "Gallery: %s (from a phone or computer on the same network)\n"
-             "%s\n"
              "%s",
              versuf, gurl,
              running ? "Status: running now."
-                     : "Status: will start automatically with GoldHEN (AutoRun).",
-             ok_ini ? "" :
-                 "WARNING: the AutoRun entry could not be written — start the payload from the GoldHEN menu.");
+                     : ok_auto ? "Status: will auto-start with GoldHEN after each jailbreak."
+                               : "Status: open this app again and press Install to start it.");
     show_message(text);
     return 1;
+}
+
+/* Online path: download the newest bin-v* payload, then install it. */
+static int install_known_hash(const char *expected) {
+    if (!download_elf_file(TMP_ELF)) {
+        show_message("Download failed.\n\n"
+                     "Could not download ps4-gallery.bin from GitHub.\n"
+                     "Check the internet connection and try again.\n\n"
+                     "Details: /data/ps4-gallery/launcher.log");
+        return 0;
+    }
+    int ok = install_payload_file(TMP_ELF, expected);
+    unlink(TMP_ELF);
+    return ok;
+}
+
+/* Offline path: install the copy built into this PKG. */
+static int install_embedded(void) {
+    if (!g_embedded_ok) return 0;
+    logf_("installing built-in payload (version=%s)", g_embedded_ver);
+    return install_payload_file(EMBEDDED_PATH, g_embedded_hash);
 }
 
 /* Delete the payload after confirmation; report only the result. */
 static void do_delete(void) {
     logf_("delete confirmed, removing payload");
     gallery_stop();
-    int ok_ini = remove_autorun_line();
+    int ok_auto = remove_gallery_autorun();
     int ok_file = unlink(PAYLOAD_PATH) == 0 || !file_exists(PAYLOAD_PATH);
     unlink(TMP_ELF);
-    logf_("delete: autorun=%d file=%d", ok_ini, ok_file);
+    logf_("delete: file=%d autorun=%d", ok_file, ok_auto);
     show_message(ok_file
         ? "Gallery payload deleted.\n\nLaunch this app again any time to download it back."
         : "Could not delete the payload file.\n\nSee /data/ps4-gallery/launcher.log for details.");
@@ -1028,7 +1096,7 @@ static int do_delete_flow(void) {
     char text[768];
     snprintf(text, sizeof text,
              "Delete the gallery payload?\n\n"
-             "This stops the gallery, removes it from AutoRun and deletes ps4-gallery.elf.\n"
+             "This stops the gallery and deletes ps4-gallery.bin.\n"
              "This app stays installed, so you can reinstall any time.");
     text[sizeof text - 1] = 0;
     int canceled = 0;
@@ -1054,6 +1122,7 @@ int main(void) {
     int32_t irc = sceCommonDialogInitialize();
     logf_("dialog init: load_msg=0x%08x load_internal_cdlg=0x%08x common_init=0x%08x",
           (unsigned)lrc1, (unsigned)lrc2, (unsigned)irc);
+    probe_embedded();
 
     for (;;) {
         int has_payload = file_exists(PAYLOAD_PATH);
@@ -1069,51 +1138,80 @@ int main(void) {
         char remote_ver[64] = "", expected[65] = "";
         fetch_release_info(remote_ver, sizeof remote_ver);
         int checked = fetch_expected_hash(expected);
+        /* Target build: the GitHub release when online, otherwise the
+         * copy built into this PKG — Install then works fully offline. */
+        char target_hash[65] = "";
+        int have_target = 0;
+        if (checked && expected[0]) {
+            snprintf(target_hash, sizeof target_hash, "%s", expected);
+            have_target = 1;
+        } else if (g_embedded_ok) {
+            snprintf(target_hash, sizeof target_hash, "%s", g_embedded_hash);
+            snprintf(remote_ver, sizeof remote_ver, "%s", g_embedded_ver);
+            have_target = 1;
+        }
+        const char *remote_label = checked ? "Latest release on GitHub" : "Built-in copy";
         version_label(remote_str, sizeof remote_str, remote_ver, "unknown (offline?)");
-        int up_to_date = has_payload && checked && local_hash[0] && !strcmp(local_hash, expected);
+        int up_to_date = has_payload && have_target && local_hash[0] && !strcmp(local_hash, target_hash);
         /* A hand-installed payload may predate the version tag; when its
          * hash matches the release it IS that version — say so. */
         if (up_to_date && remote_ver[0])
             version_label(inst_str, sizeof inst_str, remote_ver, inst_str);
-        logf_("state: has=%d version=%s sha256=%.12s remote=%s checked=%d up_to_date=%d",
-              has_payload, local_ver, local_hash, remote_ver, checked, up_to_date);
+        logf_("state: has=%d version=%s sha256=%.12s remote=%s checked=%d embedded=%d up_to_date=%d",
+              has_payload, local_ver, local_hash, remote_ver, checked, g_embedded_ok, up_to_date);
 
-        if (checked && !up_to_date) {
+        if (have_target && !up_to_date) {
             /* Missing or outdated: Install/Update / Exit. */
             char text[1200];
             snprintf(text, sizeof text,
                      "PS4 Capture Gallery Web\n\n"
                      "Installed: %s\n"
-                     "Latest release on GitHub: %s\n\n"
+                     "%s: %s\n\n"
                      "%s",
-                     inst_str, remote_str,
-                     has_payload ? "A newer release is available."
+                     inst_str, remote_label, remote_str,
+                     has_payload ? "A newer build is available (installed copy differs)."
                                  : "No gallery payload is installed yet.");
             text[sizeof text - 1] = 0;
             int canceled = 0;
             int b = ask_menu(text, has_payload ? "Update" : "Install", "Exit", &canceled);
             if (b < 0) continue; /* unreadable answer: show the menu again */
             if (b == ORBIS_MSG_DIALOG_BUTTON_ID_BUTTON1) {
-                logf_("%s confirmed, downloading payload",
-                      has_payload ? "update" : "install");
-                install_known_hash(expected);
+                if (checked) {
+                    logf_("%s confirmed, downloading payload",
+                          has_payload ? "update" : "install");
+                    install_known_hash(expected);
+                } else {
+                    logf_("%s confirmed, installing built-in payload",
+                          has_payload ? "update" : "install");
+                    install_embedded();
+                }
             }
             logf_("install/update branch done (answer=%d canceled=%d), exit", b, canceled);
             app_exit();
         }
 
         if (up_to_date) {
-            /* Installed and current: OK / Delete. */
+            /* Installed and current: start it if needed, then OK / Delete.
+             * Opening this app starts the gallery (one BinLoader send);
+             * if BinLoader's one-shot slot was already spent this boot
+             * by another payload, the send simply does nothing. */
+            if (!gallery_running()) {
+                logf_("up to date but not running: starting via BinLoader");
+                if (payload_send_loopback(PAYLOAD_PATH)) {
+                    usleep(1000 * 1000);
+                }
+            }
             char gurl[96], text[1200];
             gallery_url(gurl, sizeof gurl);
             snprintf(text, sizeof text,
                      "PS4 Capture Gallery Web\n\n"
                      "Installed: %s\n"
-                     "Latest release on GitHub: %s\n\n"
+                     "%s: %s\n\n"
                      "You are up to date.\nStatus: %s\n"
                      "Gallery: %s (from a phone or computer on the same network)",
-                     inst_str, remote_str,
-                     gallery_running() ? "running" : "starts with GoldHEN AutoRun",
+                     inst_str, remote_label, remote_str,
+                     gallery_running() ? "running"
+                                       : "not running — reopen this app after a fresh jailbreak",
                      gurl);
             text[sizeof text - 1] = 0;
             int canceled = 0;
@@ -1127,16 +1225,16 @@ int main(void) {
             app_exit();
         }
 
-        /* Could not reach GitHub / no hash: Retry / Delete. */
-        logf_("release check unavailable");
+        /* No target build at all (GitHub unreachable AND the built-in
+         * copy missing/corrupt — should never happen): Retry / Delete. */
+        logf_("no target build available");
         {
             char text[1200];
             snprintf(text, sizeof text,
                      "PS4 Capture Gallery Web\n\n"
-                     "Installed: %s\n"
-                     "Latest release on GitHub: %s\n\n"
-                     "Could not check the latest release (offline?).",
-                     inst_str, remote_str);
+                     "Installed: %s\n\n"
+                     "Could not check for updates and no built-in copy was found.",
+                     inst_str);
             text[sizeof text - 1] = 0;
             int canceled = 0;
             int b = ask_menu(text, "Retry", "Delete", &canceled);

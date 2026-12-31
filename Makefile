@@ -1,12 +1,17 @@
 # PS4 Capture Gallery Web — build.
 #
-#   make ps4        payload/ps4-gallery.elf       (port 8880, for the console)
+#   make bin        payload/ps4-gallery.bin       (freestanding .bin, port 8880)
+#   make ps4        payload/ps4-gallery.elf       (SDK PIE ELF, legacy build)
 #   make ps4-test   payload/ps4-gallery-test.elf  (port 7779, smoke test)
 #   make page       regenerate src/gallery_page.h from webroot/index.html
 #   make host       desktop test binary (port 18880, reads ./fixtures/)
 #   make sdk        download ps4-payload-dev SDK v0.9 into .sdk/ (gitignored)
-#   make release     build payload + SHA256SUMS.txt for the elf-v* GitHub Release
+#   make release     build .bin payload + SHA256SUMS.txt for the bin-v* GitHub Release
 #   make clean
+#
+# The .bin is the supported build: the SDK ELF no longer launches through
+# GoldHEN's BinLoader on firmware 14.02 (its crt1 _start returns before
+# main when injected into a system process).
 #
 # Requires: LLVM (brew install llvm@21; LLVM_CONFIG env or found in PATH),
 # xxd, ffmpeg (host fixtures only).
@@ -15,13 +20,33 @@ PS4_PAYLOAD_SDK ?= $(CURDIR)/.sdk/ps4-payload-sdk
 LLVM_CONFIG     ?= $(shell command -v llvm-config || echo /opt/homebrew/opt/llvm@21/bin/llvm-config)
 PORT_TEST       ?= 7779
 PORT_MAIN       ?= 8880
-GALLERY_VERSION ?= 1.0.0
+GALLERY_VERSION ?= 1.1.0
 
 SDK_ZIP_URL := https://github.com/ps4-payload-dev/sdk/releases/download/v0.9/ps4-payload-sdk.zip
 
-.PHONY: all ps4 ps4-test page host sdk release pkg clean
+.PHONY: all bin ps4 ps4-test page host sdk release pkg clean
 
-all: ps4
+all: bin
+
+# Freestanding flat .bin (src/bin_main.c): no crt1/libc, raw syscalls,
+# single-section RIP-relative image for GoldHEN's BinLoader (port 9090).
+BIN_CC ?= /opt/homebrew/opt/llvm@21/bin/clang
+BIN_LD ?= /opt/homebrew/opt/llvm@21/bin/ld.lld
+BIN_OBJCOPY ?= /opt/homebrew/opt/llvm@21/bin/llvm-objcopy
+
+bin: payload/ps4-gallery.bin
+
+payload/ps4-gallery.bin: src/bin_main.c src/gallery_page.h ldscripts/gallery.ld
+	mkdir -p payload payload/bin
+	$(BIN_CC) --target=x86_64-pc-freebsd12-elf -ffreestanding -nostdlib \
+		-fno-builtin -fno-stack-protector -fno-asynchronous-unwind-tables \
+		-fno-exceptions -mno-sse -mno-avx -Os -fPIC \
+		-ffunction-sections -fdata-sections -Wall \
+		-DGALLERY_PORT=$(PORT_MAIN) -DGALLERY_VERSION='"$(GALLERY_VERSION)"' \
+		-c src/bin_main.c -o payload/bin/gallery-bin.o
+	$(BIN_LD) -T ldscripts/gallery.ld -o payload/bin/gallery-bin.elf payload/bin/gallery-bin.o
+	$(BIN_OBJCOPY) -O binary --only-section=.text payload/bin/gallery-bin.elf $@
+	@echo "Built $@ ($(shell wc -c < $@) bytes)"
 
 sdk:
 	mkdir -p .sdk
@@ -72,12 +97,13 @@ fixtures:
 	ffmpeg -y -loglevel error -f lavfi -i testsrc=size=160x90:rate=1:duration=0.1 -frames:v 1 \
 		fixtures/user/av_contents/thumbnails/video/NPXS20001/CUSA00001/aaa/20260101_120000_00000001.mp4.jpg
 
-release: ps4
-	python3 -c "import hashlib,pathlib; d=pathlib.Path('payload/ps4-gallery.elf').read_bytes(); pathlib.Path('SHA256SUMS.txt').write_text(hashlib.sha256(d).hexdigest()+'  ps4-gallery.elf\n')"
-	@echo "Release assets ready: payload/ps4-gallery.elf + SHA256SUMS.txt (upload both to the elf-v* GitHub Release)"
+release: bin
+	python3 -c "import hashlib,pathlib; d=pathlib.Path('payload/ps4-gallery.bin').read_bytes(); pathlib.Path('SHA256SUMS.txt').write_text(hashlib.sha256(d).hexdigest()+'  ps4-gallery.bin\n')"
+	@echo "Release assets ready: payload/ps4-gallery.bin + SHA256SUMS.txt (upload both to the bin-v* GitHub Release)"
 
-pkg:
+pkg: bin
 	$(MAKE) -C pkg
 
 clean:
-	rm -f payload/ps4-gallery.elf payload/ps4-gallery-test.elf /tmp/gallery_host
+	rm -f payload/ps4-gallery.bin payload/ps4-gallery.elf payload/ps4-gallery-test.elf /tmp/gallery_host
+	rm -rf payload/bin

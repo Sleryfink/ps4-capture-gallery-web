@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """PS4 Capture Gallery Web — single gallery payload installer.
 
-ONE custom PIE ELF payload does everything on port 8880:
+ONE freestanding .bin payload does everything on port 8880:
   GET /            gallery page (embedded)
   GET /api/list    JSON list of captures (photo + video + thumbnails)
   GET /media?p=    file bytes with HTTP Range (playback + downloads)
@@ -12,10 +12,10 @@ Access is restricted to a whitelist:
 GET/HEAD only, no writes, no traversal. No WebDAV, no OrbisShell.
 
 This installer only installs a payload; it never builds one. By default
-it downloads the newest elf-v* release from GitHub Releases (the ELF is
+it downloads the newest bin-v* release from GitHub Releases (the .bin is
 not tracked in git) and verifies its SHA-256. With --local it installs the
-already-built payload/ps4-gallery.elf from this checkout instead — build
-that file first with tools/build.py (or make ps4).
+already-built payload/ps4-gallery.bin from this checkout instead — build
+that file first with `make bin`.
 
 Usage:
     python3 install.py [PS4_IP] [--local] [--no-launch]
@@ -23,7 +23,7 @@ Usage:
 
 Requires on the PS4: jailbreak + GoldHEN loaded, FTP server enabled (2121),
 BinLoader enabled (9090). The PC/Mac only runs this installer once.
-Safe to re-run. Upgrading from the WebDAV edition removes its AutoRun entry.
+Safe to re-run.
 """
 import ftplib
 import hashlib
@@ -39,10 +39,8 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # project root (tools/ -> ..)
 DEFAULT_REPO = "Sleryfink/ps4-capture-gallery-web"
-PAYLOAD = "ps4-gallery.elf"
-AUTORUN_LINE = f"/user/data/payloads/{PAYLOAD} = 1"
-# Legacy three-payload / WebDAV AutoRun entries removed on install.
-LEGACY = ("ps4-orbisshell.elf", "ps4-gallery.bin", "webdav-server-ps4.elf")
+PAYLOAD = "ps4-gallery.bin"
+STOP_PATH = "/data/ps4-gallery/stop"
 FTP_PORT = 2121
 BINLOADER_PORT = 9090
 
@@ -62,23 +60,15 @@ def upload(ftp, local, remote):
     print(f"  uploaded {remote} ({len(data)} bytes, sha256 {hashlib.sha256(data).hexdigest()[:12]}…)")
 
 
-def ensure_autorun(ftp):
-    buf = []
+def touch_stop_sentinel(ftp):
+    """Create the stop sentinel the running payload polls for.
+    (Its own /stop handler runs in a forked child whose /data writes
+    this host may never see; the file from here is the reliable stop.)"""
     try:
-        ftp.retrbinary("RETR /data/GoldHEN/payloads.ini", buf.append)
-        text = b"".join(buf).decode("utf-8", "replace")
-    except Exception:
-        text = "[AutoRun]\n"
-    lines = text.splitlines()
-    lines = [l for l in lines if not any(n in l for n in LEGACY)]
-    if not any(l.strip() == "[AutoRun]" for l in lines):
-        lines.insert(0, "[AutoRun]")
-    if not any(l.strip() == AUTORUN_LINE for l in lines):
-        lines.append(AUTORUN_LINE)
-        print(f"  + AutoRun {AUTORUN_LINE}")
-    out = "\n".join(lines).rstrip("\n") + "\n"
-    ftp.storbinary("STOR /data/GoldHEN/payloads.ini", io.BytesIO(out.encode()), blocksize=65536)
-    print("  payloads.ini updated")
+        ftp.storbinary("STOR " + STOP_PATH, io.BytesIO(b"stop\n"), blocksize=4096)
+        print(f"  stop sentinel written ({STOP_PATH})")
+    except Exception as e:
+        print(f"  stop sentinel skipped ({e})")
 
 
 def stop_gallery(ip):
@@ -94,7 +84,7 @@ def stop_gallery(ip):
             pass
         s.close()
         time.sleep(1.5)
-        print("  previous WebDAV stopped (if it was running)")
+        print("  previous gallery asked to stop (if it was running)")
     except Exception:
         pass
 
@@ -138,11 +128,10 @@ def github_slug():
 
 
 def release_url():
-    """Directory URL of the newest elf-v* release assets on GitHub.
+    """Directory URL of the newest bin-v* release assets on GitHub.
 
-    The highest elf-vX.Y.Z tag wins (the API lists by creation date,
-    not by version). There is no bare "elf" release to fall back to;
-    fail loudly instead of downloading from a dead URL.
+    The highest bin-vX.Y.Z tag wins (the API lists by creation date,
+    not by version); fail loudly instead of downloading from a dead URL.
     """
     slug = github_slug() or DEFAULT_REPO
     try:
@@ -154,7 +143,7 @@ def release_url():
             best = None
             for rel in json.load(r):
                 tag = rel.get("tag_name") or ""
-                m = re.fullmatch(r"elf-v(\d+)\.(\d+)\.(\d+)", tag)
+                m = re.fullmatch(r"bin-v(\d+)\.(\d+)\.(\d+)", tag)
                 if m and (best is None or tuple(map(int, m.groups())) > best[0]):
                     best = (tuple(map(int, m.groups())), tag)
             if best:
@@ -162,10 +151,10 @@ def release_url():
     except Exception as e:
         sys.exit(f"ERROR: cannot list GitHub releases: {e}\n"
                  "Check the internet connection, or build locally with "
-                 "tools/build.py and re-run with --local.")
-    sys.exit("ERROR: no elf-v* release found on GitHub.\n"
+                 "`make bin` and re-run with --local.")
+    sys.exit("ERROR: no bin-v* release found on GitHub.\n"
              "Publish one first (see docs/build.md), or build locally "
-             "with tools/build.py and re-run with --local.")
+             "with `make bin` and re-run with --local.")
 
 
 def download_release(base_url, dest):
@@ -175,7 +164,7 @@ def download_release(base_url, dest):
         data = fetch(elf_url)
     except Exception as e:
         sys.exit(f"ERROR: cannot download payload from {elf_url}: {e}\n"
-                 "Check the internet connection, or build locally with tools/build.py "
+                 "Check the internet connection, or build locally with `make bin` "
                  "and re-run with --local.")
     # Verify against the SHA256SUMS.txt published with the release.
     try:
@@ -207,10 +196,10 @@ def get_payload(args):
     if args.local:
         if not os.path.isfile(dest):
             sys.exit(f"ERROR: local payload not found: {dest}\n"
-                     "Build it first with `python3 tools/build.py`, then re-run with --local.")
+                     "Build it first with `make bin`, then re-run with --local.")
         print(f"Payload: {dest} (local build)")
         return dest
-    print("Payload: downloading the newest elf-v* GitHub Release…")
+    print("Payload: downloading the newest bin-v* GitHub Release…")
     download_release(release_url(), dest)
     return dest
 
@@ -253,12 +242,13 @@ def main():
     upload(ftp, payload_path, f"/data/payloads/{PAYLOAD}")
     # Page is embedded in the payload; also drop a copy for reference/debugging.
     upload(ftp, os.path.join(HERE, "webroot", "index.html"), "/data/websrv/index.html")
-    print("[2/3] AutoRun…")
-    ensure_autorun(ftp)
+    print("[2/3] Stop sentinel…")
+    touch_stop_sentinel(ftp)
     ftp.quit()
 
     if args.no_launch:
-        print("Skipping launch (--no-launch). Payload will start on next GoldHEN load.")
+        print("Skipping launch (--no-launch). Send payload/ps4-gallery.bin to "
+              "BinLoader (port 9090) any time, or use the installer app.")
         return
 
     print("[3/3] Launching…")
