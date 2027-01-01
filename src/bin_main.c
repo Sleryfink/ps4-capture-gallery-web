@@ -126,6 +126,8 @@ __attribute__((noinline)) static long sys6(long n, long a1, long a2, long a3, lo
 #define SO_REUSEADDR   0x0004
 #define SO_RCVTIMEO    0x1006
 #define SO_SNDTIMEO    0x1005
+#define SO_ACCEPTCONN  0x0002
+#define SO_TYPE        0x1008
 #define SHUT_RDWR      2
 #define O_RDONLY       0x0000
 #define O_WRONLY       0x0001
@@ -1093,19 +1095,19 @@ static void block_sigpipe(void) {
     SYS(NR_sigprocmask, SIG_BLOCK, (long)mask, 0);
 }
 
-/* ---------------- entry ---------------- */
+/* ---------------- listener (rest-mode resilient) ----------------
+ * Rest mode suspends the payload process on this kernel: the process
+ * and its fds survive the wake, but the network stack reclaims the
+ * listening socket — accept() then fails forever (documented by the
+ * rest-mode-resilient servers zftpd and remote-download-manager, and
+ * reproduced here: port open, loop alive, nothing served). The loop
+ * therefore probes the listener and recreates it with backoff
+ * instead of dying: create -> bind -> listen, retrying until the
+ * network is back or a stop is requested. */
 
-__attribute__((used)) static void _start_c(void) {
-    block_sigpipe();
-    logmsg("bin gallery: _start");
-
-    replace_existing();
-
-    /* Clear any stale stop sentinel from a previous run. */
-    SYS(NR_unlink, (long)STOP_PATH);
-
+static long make_listener(void) {
     long srv = SYS(NR_socket, AF_INET, SOCK_STREAM, 0);
-    if (srv < 0) { logmsg("socket failed"); sys_thr_exit(); }
+    if (srv < 0) return -1;
     int opt = 1;
     SYS(NR_setsockopt, srv, SOL_SOCKET, SO_REUSEADDR, (long)&opt, (long)sizeof(opt));
 
@@ -1117,16 +1119,60 @@ __attribute__((used)) static void _start_c(void) {
     addr.sin_port = (unsigned short)(((GALLERY_PORT) & 0xff) << 8 |
                                      (((GALLERY_PORT) >> 8) & 0xff));
 
-    if (SYS(NR_bind, srv, (long)&addr, (long)sizeof(addr)) < 0) {
-        logmsg("bind failed");
+    if (SYS(NR_bind, srv, (long)&addr, (long)sizeof(addr)) < 0 ||
+        SYS(NR_listen, srv, 16) < 0) {
         sys_close(srv);
-        sys_thr_exit();
+        return -1;
     }
-    if (SYS(NR_listen, srv, 16) < 0) {
-        logmsg("listen failed");
-        sys_close(srv);
-        sys_thr_exit();
+    return srv;
+}
+
+/* Is this fd still a live listening socket? (zftpd-style liveness
+ * probe: SO_TYPE must read SOCK_STREAM and SO_ACCEPTCONN must say
+ * listen() happened. A rest-mode-reclaimed fd fails one of these,
+ * or getsockopt itself errors.) */
+static int listener_alive(long fd) {
+    int type = 0, acc = 0;
+    unsigned int len = sizeof(type);
+    if (SYS(NR_getsockopt, fd, SOL_SOCKET, SO_TYPE, (long)&type, (long)&len) < 0)
+        return 0;
+    len = sizeof(acc);
+    if (SYS(NR_getsockopt, fd, SOL_SOCKET, SO_ACCEPTCONN, (long)&acc, (long)&len) < 0)
+        return 0;
+    /* SO_ACCEPTCONN is only documented as boolean; this kernel
+     * returns 2 for a listening socket (1 was falsely "dead").
+     * Any nonzero value means listen() happened — alive. */
+    return type == SOCK_STREAM && acc != 0;
+}
+
+/* Close the dead listener and recreate it, backing off 500ms -> 10s
+ * while the network is still down (same schedule zftpd uses).
+ * Returns the new fd, or -1 when stop was requested meanwhile. */
+static long recreate_listener(long old) {
+    if (old >= 0) sys_close(old);
+    long backoff = 500;
+    for (;;) {
+        if (stop_requested()) return -1;
+        long srv = make_listener();
+        if (srv >= 0) return srv;
+        msleep(backoff);
+        if (backoff < 10000) backoff *= 2;
     }
+}
+
+/* ---------------- entry ---------------- */
+
+__attribute__((used)) static void _start_c(void) {
+    block_sigpipe();
+    logmsg("bin gallery: _start");
+
+    replace_existing();
+
+    /* Clear any stale stop sentinel from a previous run. */
+    SYS(NR_unlink, (long)STOP_PATH);
+
+    long srv = make_listener();
+    if (srv < 0) { logmsg("listener create failed"); sys_thr_exit(); }
     g_listen_fd = srv;
 
     {
@@ -1143,7 +1189,16 @@ __attribute__((used)) static void _start_c(void) {
      * iteration re-checks the stop sentinel file (created by the /stop
      * handler in a forked child) — the reliable shutdown path on this
      * kernel, since shutdown() on the listen socket does not wake
-     * poll() and a child's in-memory flag never reaches the parent. */
+     * poll() and a child's in-memory flag never reaches the parent.
+     *
+     * Rest mode kills the listening socket while this process sleeps:
+     * afterwards poll/accept keep failing on the dead fd (or poll
+     * silently times out because the reclaimed socket never fires).
+     * Counting consecutive failures — and probing liveness while
+     * idle — lets the loop recreate the listener with backoff and
+     * resume serving on its own (see recreate_listener). */
+    int fails = 0;
+    long idle_probes = 0;
     while (!stop_requested()) {
         struct { int fd; short events; short revents; } pfd;
         pfd.fd = (int)srv;
@@ -1152,20 +1207,67 @@ __attribute__((used)) static void _start_c(void) {
         long sr = SYS(NR_poll, (long)&pfd, 1, 250);
         if (sr < 0) {
             if (stop_requested()) break;
+            fails++;
+            if (fails < 20) continue;
+            /* fall through to listener recreate below */
+        } else if (sr == 0) {
+            fails = 0;
+            /* Idle health: a reclaimed listener may just never fire.
+             * Probe it every ~5 s of silence and recreate if dead. */
+            if (++idle_probes >= 20) {
+                idle_probes = 0;
+                if (!listener_alive(srv)) {
+                    logmsg("listener dead while idle (rest mode?) — recreating");
+                    long ns = recreate_listener(srv);
+                    if (ns < 0) break;
+                    srv = ns;
+                    g_listen_fd = srv;
+                    char ip2[64];
+                    local_ip(ip2, sizeof(ip2));
+                    char line2[128];
+                    gfmt(line2, sizeof(line2), "bin gallery: resumed http://%s:%d/", ip2, GALLERY_PORT);
+                    logmsg(line2);
+                    notify_started(ip2);
+                }
+            }
+            continue;
+        } else if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+            if (stop_requested()) break;
+            fails++;
+            if (fails < 20) { msleep(50); continue; }
+            /* fall through to listener recreate below */
+        } else if (!(pfd.revents & POLLIN)) {
             continue;
         }
-        if (sr == 0) continue;
-        if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) break;
-        if (!(pfd.revents & POLLIN)) continue;
+
+        if (fails >= 20) {
+            logmsg("listener failing repeatedly — recreating");
+            long ns = recreate_listener(srv);
+            if (ns < 0) break;
+            srv = ns;
+            g_listen_fd = srv;
+            fails = 0;
+            idle_probes = 0;
+            char ip2[64];
+            local_ip(ip2, sizeof(ip2));
+            char line2[128];
+            gfmt(line2, sizeof(line2), "bin gallery: resumed http://%s:%d/", ip2, GALLERY_PORT);
+            logmsg(line2);
+            notify_started(ip2);
+            continue;
+        }
 
         long c = SYS(NR_accept, srv, 0, 0);
         if (c < 0) {
             if (stop_requested()) break;
-            /* e.g. listen socket shut down by a /stop child: avoid a
-             * busy spin if poll keeps reporting it readable. */
+            /* Dead listener (rest mode) or transient: count it (the
+             * recreate threshold above catches a persistent run) and
+             * avoid busy-spinning. */
+            fails++;
             msleep(50);
             continue;
         }
+        fails = 0;
         set_timeouts(c, 10, 120);
 
         /* One forked child per client (double-fork: the intermediate
